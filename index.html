@@ -654,14 +654,17 @@ function holidaysFor(year) {
   return state;
 }
 
-function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries = data.history) {
+function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries = data.history, schedule = null) {
   const year = view.getFullYear();
   const index = view.getMonth();
   const prefix = dateKey(view).slice(0,7);
   const today = dateKey(new Date());
-  const holidays = isShift() ? null : holidaysFor(year);
+  const shiftCalendar = schedule?.mode ? schedule.mode === 'shift' : isShift();
+  const holidays = shiftCalendar || (schedule && !schedule.mode) ? null : holidaysFor(year);
+  const sharedRestDays = schedule?.mode === 'shift' ? new Set(schedule.restDays) : null;
   $(titleId).textContent = `${year} 年 ${index+1} 月`;
-  $(statusId).textContent = holidays?.status || '';
+  $(statusId).textContent = schedule && !schedule.mode ?
+    '舊版假表未包含放假設定，請對方重新匯出。' : holidays?.status || '';
   const grid = $(gridId);
   const focusedDate = grid.contains(document.activeElement) ? document.activeElement.dataset.date : '';
   grid.replaceChildren();
@@ -679,7 +682,7 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     const weekday = (view.getDay() + day - 1) % 7;
     const weekend = weekday === 0 || weekday === 6;
     const holiday = holidays ? holidays.dates[date] || (!holidays.complete && weekend ? '週休' : '') :
-      shiftRest(date) ? '輪休' : '';
+      (schedule ? sharedRestDays?.has(date) : shiftRest(date)) ? '輪休' : '';
     const time = gridId !== 'shared-grid' && isShift() ? data.shiftTimes[date] : '';
     const button = document.createElement('button');
     button.type = 'button';
@@ -853,13 +856,32 @@ function decodeSchedule(raw) {
     }
     return {field:entry.field, date:entry.date, amount:entry.amount};
   });
-  return {format:raw.format, sender:raw.sender, month:raw.month, name:raw.name.trim(), entries};
+  const result = {format:raw.format, sender:raw.sender, month:raw.month, name:raw.name.trim(), entries};
+  if (raw.mode === undefined) return result;
+  if (raw.mode !== 'civil' && raw.mode !== 'shift') throw new Error('假表的放假設定有誤。');
+  result.mode = raw.mode;
+  if (raw.mode === 'shift') {
+    const validDays = new Set(Array.from({length:lastDay}, (_, index) => `${raw.month}-${pad(index + 1)}`));
+    if (!Array.isArray(raw.restDays) || raw.restDays.length > lastDay ||
+        !raw.restDays.every(date => validDays.has(date))) throw new Error('假表的輪休日期有誤。');
+    result.restDays = [...new Set(raw.restDays)];
+  }
+  return result;
 }
 function exportSchedule(monthKey, name, sender) {
-  const entries = read().history
+  const current = read();
+  const entries = current.history
     .filter(entry => !isCredit(entry) && entry.amount > 0 && entry.date.startsWith(monthKey + '-'))
     .map(({field, date, amount}) => ({field, date, amount}));
-  return decodeSchedule({format:'leave-month-v1', sender, month:monthKey, name, entries});
+  const schedule = {format:'leave-month-v1', sender, month:monthKey, name, entries,
+    mode:isShift() ? 'shift' : 'civil'};
+  if (isShift()) {
+    const view = viewMonth(monthKey);
+    const lastDay = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+    schedule.restDays = Array.from({length:lastDay}, (_, index) => `${monthKey}-${pad(index + 1)}`)
+      .filter(date => shiftRest(date, current.shiftRestOverrides));
+  }
+  return decodeSchedule(schedule);
 }
 
 $('open-export').onclick = () => {
@@ -978,7 +1000,7 @@ function renderShared() {
   }
   $('shared-title').textContent = schedule.alias || schedule.name;
   renderGrid('shared-grid', 'shared-month', 'shared-holiday-status', viewMonth(schedule.month),
-    sharedDate, date => { sharedDate = date; renderShared(); }, schedule.entries);
+    sharedDate, date => { sharedDate = date; renderShared(); }, schedule.entries, schedule);
   const entries = schedule.entries.filter(entry => !sharedDate || entry.date === sharedDate)
     .sort((a,b) => a.date.localeCompare(b.date));
   $('shared-all').hidden = !sharedDate;
@@ -1036,8 +1058,8 @@ window.addEventListener('storage', event => {
   catch { $('status').textContent = '無法讀取更新後的資料。'; }
 });
 
-function shiftRest(date) {
-  const override = data.shiftRestOverrides[date];
+function shiftRest(date, overrides = data.shiftRestOverrides) {
+  const override = overrides[date];
   if (override !== undefined) return override;
   const count = settings.cycle;
   if (!count || !settings.start || date < settings.start) return false;
