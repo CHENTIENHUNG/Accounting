@@ -20,6 +20,9 @@ dialog::backdrop{background:#27143580}
 .grid .leave-mark{color:#175848;background:#d9f1e8;border-radius:8px}
 .grid small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .quantities{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.share-actions,.shared-people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.shared-people button{max-width:100%;overflow-wrap:anywhere}
+#shared-title{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -48,6 +51,16 @@ dialog::backdrop{background:#27143580}
   </div>
   <div class="choices row"><button id="today" type="button">回到今天</button><button id="clear" type="button" hidden>顯示全部假別</button></div>
   <p id="filter" class="muted"></p>
+  <div class="share-actions">
+    <button id="open-export" type="button">匯出本月假表</button>
+    <button id="open-import" type="button">匯入假表</button>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+  </div>
+  <p id="share-status" role="status"></p>
+  <div id="shared-schedules" hidden>
+    <h2>本月他人假表</h2>
+    <div id="shared-people" class="shared-people"></div>
+  </div>
   <div id="grid" class="grid"></div>
   <p class="muted">點日期登記。紅底為政府機關放假日（含週休），綠色標記為請假，橘色標記為加班。</p>
   <p id="holiday-status" class="muted" role="status"></p>
@@ -82,6 +95,31 @@ dialog::backdrop{background:#27143580}
     <p id="usage-note" class="muted"></p>
     <p id="usage-error" class="error" role="alert"></p>
     <button id="usage-submit" type="submit">儲存使用紀錄</button>
+  </form>
+</dialog>
+<dialog id="export-dialog" aria-labelledby="export-title">
+  <div class="row"><h2 id="export-title">匯出本月假表</h2><button id="close-export" type="button">關閉</button></div>
+  <form id="export-form">
+    <label for="export-name">對方看到的名稱</label>
+    <input id="export-name" maxlength="40" required>
+    <p id="export-error" class="error" role="alert"></p>
+    <button type="submit">下載假表</button>
+  </form>
+</dialog>
+<dialog id="shared-dialog" aria-labelledby="shared-title">
+  <div class="row"><h2 id="shared-title"></h2><button id="close-shared" type="button">關閉</button></div>
+  <h2 id="shared-month"></h2>
+  <p id="shared-holiday-status" class="muted"></p>
+  <div id="shared-grid" class="grid"></div>
+  <button id="shared-all" type="button" hidden>顯示整月</button>
+  <p id="shared-empty" class="muted"></p>
+  <ul id="shared-history" class="entries"></ul>
+  <form id="rename-form">
+    <label for="shared-name">顯示名稱</label>
+    <input id="shared-name" maxlength="40" required>
+    <button type="submit">儲存名稱</button>
+    <button id="remove-shared" type="button">移除此假表</button>
+    <p id="shared-status" role="status"></p>
   </form>
 </dialog>
 </main>
@@ -397,11 +435,12 @@ function holidaysFor(year) {
     .finally(() => {
       if (month.getFullYear() === year) renderMainGrid();
       if ($('usage-dialog').open && usageMonth.getFullYear() === year) renderUsage();
+      if ($('shared-dialog').open) renderShared();
     });
   return state;
 }
 
-function renderGrid(gridId, titleId, statusId, view, activeDate, onPick) {
+function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries = data.history) {
   const year = view.getFullYear();
   const index = view.getMonth();
   const prefix = dateKey(view).slice(0,7);
@@ -421,7 +460,7 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick) {
   const last = new Date(year,index+1,0).getDate();
   for (let day = 1; day <= last; day++) {
     const date = `${prefix}-${pad(day)}`;
-    const records = data.history.filter(entry => entry.date === date);
+    const records = entries.filter(entry => entry.date === date);
     const credits = records.filter(isCredit).length;
     const count = records.length - credits;
     const weekday = (view.getDay() + day - 1) % 7;
@@ -476,6 +515,7 @@ function render() {
     .filter(entry => entry.date.startsWith(prefix) && (!filter || entry.field === filter))
     .sort((a,b) => b.date.localeCompare(a.date));
   renderMainGrid();
+  renderSharedPeople();
   $('empty').textContent = entries.length ? '' : '本月沒有符合的紀錄。';
   historyList($('month-history'), entries, true);
 }
@@ -540,7 +580,193 @@ function finishRegistration(id, change) {
   $('status').textContent = `已登記 ${selected} 的${fields[id].name}，${change}。`;
 }
 
+const shareStorageKey = 'my-leave-shared-schedules-v1';
+const profileKey = 'my-leave-export-profile-v1';
+const maxFileBytes = 128 * 1024;
+let openSharedKey = '';
+let sharedDate = '';
+
+function readSharedSchedules() {
+  return JSON.parse(localStorage.getItem(shareStorageKey)) ?? {};
+}
+function viewMonth(value) {
+  return new Date(Number(value.slice(0,4)), Number(value.slice(5,7)) - 1, 1);
+}
+function decodeSchedule(raw) {
+  if (raw?.format !== 'leave-month-v1' || typeof raw.sender !== 'string' ||
+      !/^[a-f0-9]{32}$/.test(raw.sender) || typeof raw.month !== 'string' ||
+      !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(raw.month) ||
+      typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > 40 ||
+      !Array.isArray(raw.entries) || raw.entries.length > 1000) {
+    throw new Error('請選擇這個 App 匯出的月假表。');
+  }
+  const view = viewMonth(raw.month);
+  const lastDay = new Date(view.getFullYear(), view.getMonth()+1, 0).getDate();
+  const entries = raw.entries.map(entry => {
+    if (!entry || typeof entry.field !== 'string' || !Object.hasOwn(fields, entry.field) ||
+        typeof entry.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date) ||
+        entry.date.slice(0,7) !== raw.month || Number(entry.date.slice(8)) < 1 ||
+        Number(entry.date.slice(8)) > lastDay || !Number.isFinite(entry.amount) ||
+        entry.amount <= 0 || !Number.isFinite(entry.amount * hoursPerDay) ||
+        (entry.field === 'saturday' && !Number.isInteger(entry.amount))) {
+      throw new Error('假表含有無效日期、假別或用量。');
+    }
+    return {field:entry.field, date:entry.date, amount:entry.amount};
+  });
+  return {format:raw.format, sender:raw.sender, month:raw.month, name:raw.name.trim(), entries};
+}
+function exportSchedule(monthKey, name, sender) {
+  const entries = read().history
+    .filter(entry => !isCredit(entry) && entry.amount > 0 && entry.date.startsWith(monthKey + '-'))
+    .map(({field, date, amount}) => ({field, date, amount}));
+  return decodeSchedule({format:'leave-month-v1', sender, month:monthKey, name, entries});
+}
+
+$('open-export').onclick = () => {
+  $('export-error').textContent = '';
+  try {
+    const profile = JSON.parse(localStorage.getItem(profileKey));
+    $('export-name').value = profile?.name || '我的假表';
+  } catch { $('export-name').value = '我的假表'; }
+  $('export-title').textContent = `匯出 ${dateKey(month).slice(0,7)} 假表`;
+  $('export-dialog').showModal();
+  $('export-name').select();
+};
+$('close-export').onclick = () => $('export-dialog').close();
+$('export-form').onsubmit = event => {
+  event.preventDefault();
+  try {
+    const profile = JSON.parse(localStorage.getItem(profileKey));
+    const sender = profile?.sender || Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2,'0')).join('');
+    const schedule = exportSchedule(dateKey(month).slice(0,7), $('export-name').value.trim(), sender);
+    const file = new Blob([JSON.stringify(schedule)], {type:'application/json'});
+    if (file.size > maxFileBytes) throw new Error('這個月的假表超出可分享的大小。');
+    localStorage.setItem(profileKey, JSON.stringify({sender, name:schedule.name}));
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `假表-${schedule.month}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    $('export-dialog').close();
+    $('share-status').textContent = '已產生假表檔，可從下載項目分享。';
+  } catch (error) {
+    $('export-error').textContent = `無法匯出假表。 ${error.message}`;
+  }
+};
+$('open-import').onclick = () => $('import-file').click();
+$('import-file').onchange = async event => {
+  const input = event.currentTarget;
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > maxFileBytes) throw new Error('假表檔案超過 128 KB。');
+    const schedule = decodeSchedule(JSON.parse(await file.text()));
+    const key = `${schedule.month}:${schedule.sender}`;
+    const schedules = readSharedSchedules();
+    const alias = schedules[key]?.alias;
+    schedules[key] = {...schedule, alias};
+    localStorage.setItem(shareStorageKey, JSON.stringify(schedules));
+    month = viewMonth(schedule.month);
+    selected = '';
+    render();
+    $('share-status').textContent = `已匯入 ${schedule.month} 的「${alias || schedule.name}」。`;
+  } catch (error) {
+    $('share-status').textContent = `無法匯入假表。 ${error instanceof SyntaxError ? '檔案格式有誤。' : error.message}`;
+  }
+};
+
+function renderSharedPeople() {
+  const list = $('shared-people');
+  list.replaceChildren();
+  $('shared-schedules').hidden = true;
+  let schedules;
+  try { schedules = readSharedSchedules(); }
+  catch { return; }
+  const monthKey = dateKey(month).slice(0,7);
+  for (const [key, schedule] of Object.entries(schedules)) {
+    if (schedule.month !== monthKey) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = schedule.alias || schedule.name;
+    button.onclick = () => {
+      openSharedKey = key;
+      sharedDate = '';
+      $('shared-name').value = schedule.alias || schedule.name;
+      $('shared-status').textContent = '';
+      renderShared();
+      $('shared-dialog').showModal();
+    };
+    list.append(button);
+    $('shared-schedules').hidden = false;
+  }
+}
+
+function renderShared() {
+  const schedule = readSharedSchedules()[openSharedKey];
+  if (!schedule) {
+    $('shared-dialog').close();
+    return;
+  }
+  $('shared-title').textContent = schedule.alias || schedule.name;
+  renderGrid('shared-grid', 'shared-month', 'shared-holiday-status', viewMonth(schedule.month),
+    sharedDate, date => { sharedDate = date; renderShared(); }, schedule.entries);
+  const entries = schedule.entries.filter(entry => !sharedDate || entry.date === sharedDate)
+    .sort((a,b) => a.date.localeCompare(b.date));
+  $('shared-all').hidden = !sharedDate;
+  $('shared-empty').textContent = entries.length ? '' : sharedDate ? `${sharedDate} 沒有請假紀錄。` : '這個月沒有請假紀錄。';
+  const list = $('shared-history');
+  list.replaceChildren();
+  for (const entry of entries) {
+    const field = fields[entry.field];
+    const amount = field.unit === '天' ? describeHours(clean(entry.amount * hoursPerDay)) :
+      `${entry.amount} ${field.unit}`;
+    const item = document.createElement('li');
+    item.textContent = `${entry.date}　${field.name} ${amount}`;
+    list.append(item);
+  }
+}
+$('shared-all').onclick = () => { sharedDate = ''; renderShared(); };
+$('close-shared').onclick = () => $('shared-dialog').close();
+$('rename-form').onsubmit = event => {
+  event.preventDefault();
+  try {
+    const alias = $('shared-name').value.trim();
+    if (!alias || alias.length > 40) throw new Error('請輸入 1 至 40 個字。');
+    const schedules = readSharedSchedules();
+    if (!schedules[openSharedKey]) throw new Error('這份假表已移除。');
+    schedules[openSharedKey].alias = alias;
+    localStorage.setItem(shareStorageKey, JSON.stringify(schedules));
+    renderSharedPeople();
+    renderShared();
+    $('shared-status').textContent = '已儲存名稱。';
+  } catch (error) {
+    $('shared-status').textContent = `無法儲存名稱。 ${error.message}`;
+  }
+};
+$('remove-shared').onclick = () => {
+  if (!window.confirm('移除此月份匯入的假表？')) return;
+  try {
+    const schedules = readSharedSchedules();
+    delete schedules[openSharedKey];
+    localStorage.setItem(shareStorageKey, JSON.stringify(schedules));
+    $('shared-dialog').close();
+    renderSharedPeople();
+    $('share-status').textContent = '已移除假表。';
+  } catch (error) {
+    $('shared-status').textContent = `無法移除假表。 ${error.message}`;
+  }
+};
+
 window.addEventListener('storage', event => {
+  if (event.key === shareStorageKey || event.key === null) {
+    renderSharedPeople();
+    if ($('shared-dialog').open) renderShared();
+  }
   if (event.key !== storageKey && event.key !== null) return;
   try { data = read(); render(); if ($('usage-dialog').open) renderUsage(); }
   catch { $('status').textContent = '無法讀取更新後的資料。'; }
