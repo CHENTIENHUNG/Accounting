@@ -23,6 +23,10 @@ dialog::backdrop{background:#27143580}
 .share-actions,.shared-people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .shared-people button{max-width:100%;overflow-wrap:anywhere}
 #shared-title{overflow-wrap:anywhere}
+.shift-preset,.grid .shift-preset{border-left:5px solid var(--preset-color)}
+.grid .shift-preset{border-radius:4px;padding-left:2px;text-align:left}
+#shift-leave-buttons button{text-align:left}
+#shift-leave-buttons small{display:block}
 </style>
 </head>
 <body>
@@ -103,18 +107,23 @@ dialog::backdrop{background:#27143580}
   <p id="cancel-error" class="error" role="alert"></p>
   <div id="shift-time-actions" hidden>
     <div class="share-actions">
-      <button id="time-18" type="button">18時下班</button>
-      <button id="time-20" type="button">20時下班</button>
-      <button id="open-custom-time" type="button">自訂時間</button>
+      <div id="shift-presets" class="share-actions"></div>
+      <button id="open-custom-time" type="button">自訂</button>
     </div>
     <form id="time-form" hidden>
+      <label for="preset-name">按鈕名稱</label>
+      <input id="preset-name" maxlength="24" required>
       <label for="custom-time">下班時間</label>
       <input id="custom-time" type="time" required>
-      <button type="submit">儲存下班時間</button>
+      <label for="preset-color">顏色</label>
+      <input id="preset-color" type="color" value="#8b5cf6">
+      <p id="preset-error" class="error" role="alert"></p>
+      <button type="submit">新增按鈕</button>
     </form>
   </div>
   <p id="selected-dates" class="muted"></p>
   <form id="usage-form">
+    <div id="shift-leave-buttons" class="share-actions" hidden></div>
     <div id="usage-field"><label for="field">使用假別</label><select id="field"></select></div>
     <div id="usage-quantities" class="quantities">
       <div><label for="days">天數</label><input id="days" type="number" inputmode="numeric" min="0" step="1" required></div>
@@ -170,11 +179,13 @@ const fields = {
   annual: {name:'特休', unit:'天', icon:'🌷'},
   wellness: {name:'身心假', unit:'天', icon:'🌿'},
   saturday: {name:'週六上班', unit:'次', icon:'🌙'},
-  compHours: {name:'加班', unit:'小時', icon:'⏰'}
+  compHours: {name:'加班', unit:'小時', icon:'⏰'},
+  shiftComp: {name:'補休', unit:'小時', icon:'⏱️'}
 };
 const ids = Object.keys(fields);
-const activeIds = () => isShift() ? ['annual', 'wellness'] : ids;
-const emptyData = () => ({annual:0, annualHours:0, wellness:0, saturday:0, compHours:0, history:[], shiftTimes:{}});
+const shiftIds = ['annual', 'wellness', 'shiftComp'];
+const activeIds = () => isShift() ? shiftIds : ids.filter(id => id !== 'shiftComp');
+const emptyData = () => ({annual:0, annualHours:0, wellness:0, saturday:0, compHours:0, shiftComp:0, history:[], shiftTimes:{}, shiftPresets:[]});
 const nonnegative = value => Number.isFinite(value) && value >= 0;
 function decode(saved) {
   const result = emptyData();
@@ -193,11 +204,24 @@ function decode(saved) {
           ? {...entry, field:'saturday', amount:entry.amount * 2}
           : entry);
   }
-  if (isShift() && saved.shiftTimes && typeof saved.shiftTimes === 'object') {
-    result.shiftTimes = Object.fromEntries(Object.entries(saved.shiftTimes).filter(([date,time]) =>
-      /^\d{4}-\d{2}-\d{2}$/.test(date) && typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)));
+  if (isShift()) {
+    if (Array.isArray(saved.shiftPresets)) {
+      result.shiftPresets = saved.shiftPresets.map(normalizeShiftPreset).filter(Boolean);
+    }
+    for (const [date, value] of Object.entries(saved.shiftTimes || {})) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      const preset = normalizeShiftPreset(typeof value === 'string' ?
+        {name:'下班', time:value, color:'#8b5cf6'} : value);
+      if (preset) result.shiftTimes[date] = preset;
+    }
   }
   return result;
+}
+function normalizeShiftPreset(value) {
+  if (typeof value?.name !== 'string' || !value.name.trim() || value.name.trim().length > 24 ||
+      typeof value.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.time) ||
+      typeof value.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.color)) return null;
+  return {name:value.name.trim(), time:value.time, color:value.color.toLowerCase()};
 }
 function read() {
   return decode(JSON.parse(localStorage.getItem(modeStorage(storageKey))) ?? {});
@@ -236,7 +260,7 @@ for (const id of ids) {
   const card = document.createElement('div');
   card.className = 'card';
   card.innerHTML = `<button type="button" class="card-main" aria-pressed="false"><span class="icon" aria-hidden="true">${field.icon}</span>${field.name} <strong class="number"></strong></button>
-    <div class="card-actions"><button type="button" aria-label="${canEarn(id) ? field.name + '加班日' : '修改' + field.name + '餘額'}">${canEarn(id) ? '加班日' : '修改餘額'}</button></div>`;
+    <div class="card-actions"><button type="button"></button></div>`;
   card.dataset.field = id;
   balances[id] = card.querySelector('.number');
   const [history, edit] = card.querySelectorAll('button');
@@ -259,7 +283,7 @@ for (const id of ids) {
 
 function openBalance(id) {
   editing = id;
-  $('edit-title').textContent = `修改${fields[id].name}餘額`;
+  $('edit-title').textContent = isShift() ? `修改${fields[id].name}餘額` : `新增${fields[id].name}餘額`;
   $('balance-label').textContent = `剩餘量（${fields[id].unit}）`;
   $('balance').step = id === 'saturday' ? '1' : 'any';
   $('balance').value = data[id];
@@ -274,8 +298,8 @@ function openBalance(id) {
 function openUsage(id, date = '', credit = false) {
   creditField = credit ? id : '';
   $('cancel-error').textContent = '';
-  $('usage-title').textContent = credit ? `${fields[id].name}加班日` : '登記使用';
-  $('usage-field').hidden = credit;
+  $('usage-title').textContent = credit ? (id === 'saturday' ? '週六上班加班' : '加班') : '登記使用';
+  $('usage-field').hidden = credit || isShift();
   $('usage-quantities').hidden = credit;
   $('credit-quantity').hidden = !credit;
   for (const quantity of ['days', 'hours']) $(quantity).disabled = credit;
@@ -356,6 +380,7 @@ function renderUsage() {
   const note = creditField ? '儲存後增加餘額。' : id === 'saturday' ? '每 4 小時扣 1 次，1 天扣 2 次。' : '1 天以 8 小時計算。';
   $('usage-note').textContent = `剩餘 ${balanceText(id)}。${note}`;
   $('shift-time-actions').hidden = !isShift() || !usageDate;
+  renderShiftButtons(id);
   const quantityLabel = creditField ? '增加量' : '使用量';
   $('selected-dates').textContent = usageDates.size ?
     `已選 ${usageDates.size} 天，可再點日期增減，${quantityLabel}按每一天計算。` : '可點選多個日期。';
@@ -363,7 +388,8 @@ function renderUsage() {
   historyList($('day-history'), data.history.filter(entry => entry.date === usageDate), false);
   if (isShift() && data.shiftTimes[usageDate]) {
     const item = document.createElement('li');
-    item.textContent = `${data.shiftTimes[usageDate]} 下班`;
+    const preset = data.shiftTimes[usageDate];
+    item.textContent = shiftTimeLabel(preset);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'cancel-leave';
@@ -394,7 +420,7 @@ function moveUsageMonth(offset) {
 $('usage-prev').onclick = () => moveUsageMonth(-1);
 $('usage-next').onclick = () => moveUsageMonth(1);
 function resetUsageAmount() {
-  const hourly = $('field').value === 'compHours';
+  const hourly = fields[$('field').value]?.unit === '小時';
   $('days').value = hourly ? 0 : 1;
   $('hours').value = hourly ? 1 : 0;
 }
@@ -551,7 +577,7 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     button.textContent = day;
     button.classList.toggle('holiday', Boolean(holiday));
     button.classList.toggle('has-leave', count > 0);
-    button.setAttribute('aria-label', [date, holiday, count ? `${count} 筆請假` : '', credits ? `${credits} 筆加班` : '', time ? `${time} 下班` : ''].filter(Boolean).join('，'));
+    button.setAttribute('aria-label', [date, holiday, count ? `${count} 筆請假` : '', credits ? `${credits} 筆加班` : '', time ? shiftTimeLabel(time) : ''].filter(Boolean).join('，'));
     button.setAttribute('aria-pressed', String(activeDate instanceof Set ? activeDate.has(date) : date === activeDate));
     if (date === today) button.setAttribute('aria-current','date');
     if (holiday) {
@@ -574,7 +600,9 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     }
     if (time) {
       const label = document.createElement('small');
-      label.textContent = time;
+      label.className = 'shift-preset';
+      colorShiftMarker(label, time.color);
+      label.textContent = `${time.time} ${time.name}`;
       button.append(label);
     }
     button.onclick = () => onPick(date);
@@ -878,27 +906,81 @@ function shiftRest(date) {
   return elapsed % (2 * count) >= count;
 }
 
-function saveShiftTime(time) {
-  if (!isShift() || !usageDate || (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) return;
+function shiftTimeLabel(preset) {
+  return `${preset.time} 下班（${preset.name}）`;
+}
+function colorShiftMarker(element, color) {
+  element.style.setProperty('--preset-color', color);
+}
+function renderShiftButtons(fieldId) {
+  const leave = $('shift-leave-buttons');
+  const presets = $('shift-presets');
+  leave.replaceChildren();
+  presets.replaceChildren();
+  leave.hidden = !isShift();
+  if (!isShift()) return;
+  for (const id of shiftIds) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = fields[id].name;
+    button.setAttribute('aria-pressed', String(id === fieldId));
+    const balance = document.createElement('small');
+    balance.textContent = balanceText(id);
+    button.append(balance);
+    button.onclick = () => {
+      $('field').value = id;
+      $('field').onchange();
+      $('shift-leave-buttons').querySelector('[aria-pressed="true"]')?.focus();
+    };
+    leave.append(button);
+  }
+  for (const preset of data.shiftPresets) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'shift-preset';
+    button.textContent = `${preset.name} ${preset.time}`;
+    colorShiftMarker(button, preset.color);
+    button.onclick = () => saveShiftTime(preset);
+    presets.append(button);
+  }
+}
+function saveShiftTime(preset) {
+  if (!isShift() || !usageDate) return;
   const date = usageDate;
   if (!save(next => {
-    if (time) next.shiftTimes[date] = time;
+    if (preset) next.shiftTimes[date] = preset;
     else delete next.shiftTimes[date];
   }, 'cancel-error')) return;
   $('time-form').hidden = true;
   render();
   renderUsage();
 }
-$('time-18').onclick = () => saveShiftTime('18:00');
-$('time-20').onclick = () => saveShiftTime('20:00');
 $('open-custom-time').onclick = () => {
-  $('time-form').hidden = false;
-  $('custom-time').value = data.shiftTimes[usageDate] || '';
-  $('custom-time').focus();
+  $('time-form').hidden = !$('time-form').hidden;
+  if (!$('time-form').hidden) {
+    $('preset-error').textContent = '';
+    $('preset-name').focus();
+  }
 };
 $('time-form').onsubmit = event => {
   event.preventDefault();
-  saveShiftTime($('custom-time').value);
+  const preset = normalizeShiftPreset({
+    name:$('preset-name').value,
+    time:$('custom-time').value,
+    color:$('preset-color').value
+  });
+  if (!preset) {
+    $('preset-error').textContent = '請填寫名稱、下班時間和顏色。';
+    return;
+  }
+  if (!save(next => {
+    if (next.shiftPresets.some(item => item.name === preset.name)) return '已有同名按鈕，請改用其他名稱。';
+    next.shiftPresets.push(preset);
+  }, 'preset-error')) return;
+  $('time-form').reset();
+  $('time-form').hidden = true;
+  renderUsage();
+  $('open-custom-time').focus();
 };
 
 function renderModeOptions() {
@@ -920,7 +1002,14 @@ function applyMode() {
   const available = activeIds();
   $('field').replaceChildren();
   for (const id of available) $('field').add(new Option(fields[id].name, id));
-  for (const card of $('cards').children) card.hidden = !available.includes(card.dataset.field);
+  for (const card of $('cards').children) {
+    const id = card.dataset.field;
+    card.hidden = !available.includes(id);
+    const button = card.querySelector('.card-actions button');
+    const action = canEarn(id) ? '加班' : isShift() ? '修改餘額' : '新增';
+    button.textContent = action;
+    button.setAttribute('aria-label', `${fields[id].name} ${action}`);
+  }
   selected = '';
   filter = '';
   data = emptyData();
