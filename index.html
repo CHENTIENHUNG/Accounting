@@ -184,7 +184,8 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
     <label for="export-name">對方看到的名稱</label>
     <input id="export-name" maxlength="40" required>
     <p id="export-error" class="error" role="alert"></p>
-    <button type="submit">下載假表</button>
+    <button id="download-schedule" type="submit">下載假表</button>
+    <button id="share-schedule" type="submit">分享假表</button>
   </form>
 </dialog>
 <dialog id="shared-dialog" aria-labelledby="shared-title">
@@ -872,20 +873,42 @@ $('open-export').onclick = () => {
   $('export-name').select();
 };
 $('close-export').onclick = () => $('export-dialog').close();
-$('export-form').onsubmit = event => {
+$('export-form').onsubmit = async event => {
   event.preventDefault();
+  const sharing = event.submitter === $('share-schedule');
+  $('export-error').textContent = '';
   try {
     const profile = JSON.parse(localStorage.getItem(modeStorage(profileKey)));
     const sender = profile?.sender || Array.from(crypto.getRandomValues(new Uint8Array(16)),
       byte => byte.toString(16).padStart(2,'0')).join('');
     const schedule = exportSchedule(dateKey(month).slice(0,7), $('export-name').value.trim(), sender);
-    const file = new Blob([JSON.stringify(schedule)], {type:'application/json'});
+    const file = new File([JSON.stringify(schedule)], `假表-${schedule.month}.json`, {type:'application/json'});
     if (file.size > maxFileBytes) throw new Error('這個月的假表超出可分享的大小。');
+    const shareData = {files:[file]};
+    if (sharing && (typeof navigator.share !== 'function' || !navigator.canShare?.(shareData))) {
+      $('export-error').textContent = '此瀏覽器無法直接分享假表檔，請按「下載假表」，再從「檔案」分享。';
+      return;
+    }
     localStorage.setItem(modeStorage(profileKey), JSON.stringify({sender, name:schedule.name}));
+    if (sharing) {
+      $('share-schedule').disabled = true;
+      try {
+        await navigator.share(shareData);
+        $('export-dialog').close();
+        $('share-status').textContent = '假表已交給手機的分享功能。';
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          $('export-error').textContent = '無法開啟檔案分享，請改用「下載假表」。';
+        }
+      } finally {
+        $('share-schedule').disabled = false;
+      }
+      return;
+    }
     const url = URL.createObjectURL(file);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `假表-${schedule.month}.json`;
+    link.download = file.name;
     document.body.append(link);
     link.click();
     link.remove();
