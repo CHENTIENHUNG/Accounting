@@ -189,7 +189,10 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
       <button id="download-image" type="submit">下載 PNG</button>
     </div>
     <details><summary>匯入用資料檔</summary>
-      <button id="download-schedule" type="submit">下載 JSON</button>
+      <div class="share-actions">
+        <button id="share-json" type="submit">分享 JSON</button>
+        <button id="download-schedule" type="submit">下載 JSON</button>
+      </div>
     </details>
   </form>
 </dialog>
@@ -1014,35 +1017,38 @@ $('open-export').onclick = () => {
 $('close-export').onclick = () => $('export-dialog').close();
 $('export-form').onsubmit = async event => {
   event.preventDefault();
-  const sharing = event.submitter === $('share-schedule');
+  const shareButton = event.submitter;
+  const shareJson = shareButton === $('share-json');
+  const sharing = shareJson || shareButton === $('share-schedule');
   $('export-error').textContent = '';
   try {
     const profile = JSON.parse(localStorage.getItem(modeStorage(profileKey)));
     const sender = profile?.sender || Array.from(crypto.getRandomValues(new Uint8Array(16)),
       byte => byte.toString(16).padStart(2,'0')).join('');
     const schedule = exportSchedule(dateKey(month).slice(0,7), $('export-name').value.trim(), sender);
-    const json = event.submitter === $('download-schedule');
+    const json = shareJson || shareButton === $('download-schedule');
     const file = json ? new File([JSON.stringify(schedule)], `假表-${schedule.month}.json`, {type:'application/json'}) :
       drawCalendarImage(schedule);
     if (json && file.size > maxFileBytes) throw new Error('這個月的假表超出可分享的大小。');
     const shareData = {files:[file]};
+    const downloadLabel = json ? '下載 JSON' : '下載 PNG';
     if (sharing && (typeof navigator.share !== 'function' || !navigator.canShare?.(shareData))) {
-      $('export-error').textContent = '此瀏覽器無法直接分享圖片，請按「下載 PNG」，再從「檔案」分享。';
+      $('export-error').textContent = `此瀏覽器無法直接分享這個檔案，請按「${downloadLabel}」，再從「檔案」分享。`;
       return;
     }
     localStorage.setItem(modeStorage(profileKey), JSON.stringify({sender, name:schedule.name}));
     if (sharing) {
-      $('share-schedule').disabled = true;
+      shareButton.disabled = true;
       try {
         await navigator.share(shareData);
         $('export-dialog').close();
         $('share-status').textContent = '假表已交給手機的分享功能。';
       } catch (error) {
         if (error.name !== 'AbortError') {
-          $('export-error').textContent = '無法開啟圖片分享，請改用「下載 PNG」。';
+          $('export-error').textContent = `無法開啟檔案分享，請改用「${downloadLabel}」。`;
         }
       } finally {
-        $('share-schedule').disabled = false;
+        shareButton.disabled = false;
       }
       return;
     }
