@@ -654,17 +654,23 @@ function holidaysFor(year) {
   return state;
 }
 
+function civilHoliday(date, weekday, holidays) {
+  return holidays.dates[date] || (!holidays.complete && (weekday === 0 || weekday === 6) ? '週休' : '');
+}
+
 function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries = data.history, schedule = null) {
   const year = view.getFullYear();
   const index = view.getMonth();
   const prefix = dateKey(view).slice(0,7);
   const today = dateKey(new Date());
   const shiftCalendar = schedule?.mode ? schedule.mode === 'shift' : isShift();
-  const holidays = shiftCalendar || (schedule && !schedule.mode) ? null : holidaysFor(year);
+  const holidays = shiftCalendar || schedule?.holidayDates || (schedule && !schedule.mode) ? null : holidaysFor(year);
   const sharedRestDays = schedule?.mode === 'shift' ? new Set(schedule.restDays) : null;
   $(titleId).textContent = `${year} 年 ${index+1} 月`;
-  $(statusId).textContent = schedule && !schedule.mode ?
-    '舊版假表未包含放假設定，請對方重新匯出。' : holidays?.status || '';
+  $(statusId).textContent = schedule && !schedule.mode && !schedule.holidayDates ?
+    '舊版假表未包含放假設定，請對方重新匯出。' :
+    schedule?.holidayDates && schedule.holidaysComplete === false ?
+      '匯出時政府辦公日曆尚未取得完整資料，紅底依匯出當時的月曆顯示。' : holidays?.status || '';
   const grid = $(gridId);
   const focusedDate = grid.contains(document.activeElement) ? document.activeElement.dataset.date : '';
   grid.replaceChildren();
@@ -680,8 +686,8 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     const records = entries.filter(entry => entry.date === date);
     const recordFields = [...new Set(records.map(entry => entry.field))];
     const weekday = (view.getDay() + day - 1) % 7;
-    const weekend = weekday === 0 || weekday === 6;
-    const holiday = holidays ? holidays.dates[date] || (!holidays.complete && weekend ? '週休' : '') :
+    const holiday = schedule?.holidayDates ? schedule.holidayDates[date] || '' :
+      holidays ? civilHoliday(date, weekday, holidays) :
       (schedule ? sharedRestDays?.has(date) : shiftRest(date)) ? '輪休' : '';
     const time = gridId !== 'shared-grid' && isShift() ? data.shiftTimes[date] : '';
     const button = document.createElement('button');
@@ -857,14 +863,27 @@ function decodeSchedule(raw) {
     return {field:entry.field, date:entry.date, amount:entry.amount};
   });
   const result = {format:raw.format, sender:raw.sender, month:raw.month, name:raw.name.trim(), entries};
+  const validDays = new Set(Array.from({length:lastDay}, (_, index) => `${raw.month}-${pad(index + 1)}`));
+  if (Object.hasOwn(raw, 'holidayDates')) {
+    if (!raw.holidayDates || typeof raw.holidayDates !== 'object' || Array.isArray(raw.holidayDates)) {
+      throw new Error('假表的放假日期有誤。');
+    }
+    const holidays = Object.entries(raw.holidayDates);
+    if (holidays.some(([date, label]) => !validDays.has(date) ||
+        typeof label !== 'string' || !label.trim() || label.length > 160)) {
+      throw new Error('假表的放假日期有誤。');
+    }
+    result.holidayDates = Object.fromEntries(holidays);
+    result.holidaysComplete = raw.holidaysComplete !== false;
+  }
   if (raw.mode === undefined) return result;
   if (raw.mode !== 'civil' && raw.mode !== 'shift') throw new Error('假表的放假設定有誤。');
   result.mode = raw.mode;
   if (raw.mode === 'shift') {
-    const validDays = new Set(Array.from({length:lastDay}, (_, index) => `${raw.month}-${pad(index + 1)}`));
-    if (!Array.isArray(raw.restDays) || raw.restDays.length > lastDay ||
-        !raw.restDays.every(date => validDays.has(date))) throw new Error('假表的輪休日期有誤。');
-    result.restDays = [...new Set(raw.restDays)];
+    const restDays = result.holidayDates ? Object.keys(result.holidayDates) : raw.restDays;
+    if (!Array.isArray(restDays) || restDays.length > lastDay ||
+        !restDays.every(date => validDays.has(date))) throw new Error('假表的輪休日期有誤。');
+    result.restDays = [...new Set(restDays)];
   }
   return result;
 }
@@ -875,11 +894,17 @@ function exportSchedule(monthKey, name, sender) {
     .map(({field, date, amount}) => ({field, date, amount}));
   const schedule = {format:'leave-month-v1', sender, month:monthKey, name, entries,
     mode:isShift() ? 'shift' : 'civil'};
-  if (isShift()) {
-    const view = viewMonth(monthKey);
-    const lastDay = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
-    schedule.restDays = Array.from({length:lastDay}, (_, index) => `${monthKey}-${pad(index + 1)}`)
-      .filter(date => shiftRest(date, current.shiftRestOverrides));
+  const view = viewMonth(monthKey);
+  const lastDay = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+  const holidays = isShift() ? null : holidaysFor(view.getFullYear());
+  schedule.holidayDates = {};
+  schedule.holidaysComplete = !holidays || holidays.complete;
+  for (let day = 1; day <= lastDay; day++) {
+    const date = `${monthKey}-${pad(day)}`;
+    const weekday = (view.getDay() + day - 1) % 7;
+    const label = holidays ? civilHoliday(date, weekday, holidays) :
+      shiftRest(date, current.shiftRestOverrides) ? '輪休' : '';
+    if (label) schedule.holidayDates[date] = label;
   }
   return decodeSchedule(schedule);
 }
