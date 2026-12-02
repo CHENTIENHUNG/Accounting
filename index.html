@@ -20,8 +20,9 @@ dialog::backdrop{background:#27143580}
 .share-actions,.shared-people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .shared-people button{max-width:100%;overflow-wrap:anywhere}
 #shared-title{overflow-wrap:anywhere}
-.shift-preset,.grid .shift-preset{border-left:5px solid var(--preset-color)}
-.grid .shift-preset{border-radius:4px;padding-left:2px;text-align:left}
+.shift-preset.has-preset-color{background:var(--preset-fill);color:#291b37}
+.color-chip-label,.grid button.has-preset-color small,.grid button.has-preset-color .date-number{background:#ffffffe6;color:#291b37;border-radius:4px;padding:0 3px}
+.preset-preview{min-height:28px;border:1px solid #a992bf;border-radius:6px;margin-top:8px}
 #shift-leave-buttons button{text-align:left}
 #shift-leave-buttons small{display:block}
 details > summary{cursor:pointer;font-weight:700;padding:6px 0}
@@ -125,8 +126,26 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
     <form id="time-form" hidden>
       <label for="preset-name">按鈕名稱</label>
       <input id="preset-name" maxlength="24" required>
-      <label for="preset-color">顏色</label>
-      <input id="preset-color" type="color" value="#8b5cf6">
+      <label for="preset-layout">顏色配置</label>
+      <select id="preset-layout">
+        <option value="single">單色</option>
+        <option value="horizontal">左右雙色</option>
+        <option value="vertical">上下雙色</option>
+        <option value="none">無色彩</option>
+      </select>
+      <div id="preset-color-controls">
+        <label for="preset-color" id="preset-color-label">顏色</label>
+        <input id="preset-color" type="color" value="#8b5cf6">
+        <label for="preset-hex">HEX 色碼</label>
+        <input id="preset-hex" maxlength="7" value="#8b5cf6" spellcheck="false" autocapitalize="off">
+        <div id="preset-second" hidden>
+          <label for="preset-color-2" id="preset-second-label">第二色</label>
+          <input id="preset-color-2" type="color" value="#7dd3fc">
+          <label for="preset-hex-2">第二色色碼</label>
+          <input id="preset-hex-2" maxlength="7" value="#7dd3fc" spellcheck="false" autocapitalize="off">
+        </div>
+        <div id="preset-preview" class="preset-preview" aria-label="顏色預覽"></div>
+      </div>
       <p id="preset-error" class="error" role="alert"></p>
       <button type="submit">新增按鈕</button>
     </form>
@@ -229,7 +248,7 @@ function decode(saved) {
   if (isShift()) {
     if (Array.isArray(saved.shiftPresets)) {
       result.shiftPresets = saved.shiftPresets.map(normalizeShiftPreset).filter(Boolean)
-        .map(({name, color}) => ({name, color}));
+        .map(({time, ...preset}) => preset);
     }
     for (const [date, rest] of Object.entries(saved.shiftRestOverrides || {})) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(date) && typeof rest === 'boolean') {
@@ -249,11 +268,23 @@ function validColor(color) {
   return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
 }
 function normalizeShiftPreset(value) {
-  if (typeof value?.name !== 'string' || !value.name.trim() || value.name.trim().length > 24 ||
-      !validColor(value.color)) return null;
-  const preset = {name:value.name.trim(), color:value.color.toLowerCase()};
+  if (typeof value?.name !== 'string' || !value.name.trim() || value.name.trim().length > 24) return null;
+  const layout = value.layout ?? 'single';
+  const split = layout === 'horizontal' || layout === 'vertical';
+  if (!['none', 'single', 'horizontal', 'vertical'].includes(layout) ||
+      (layout !== 'none' && !validColor(value.color)) ||
+      (split && !validColor(value.color2))) return null;
+  const preset = {name:value.name.trim(), layout};
+  if (layout !== 'none') preset.color = value.color.toLowerCase();
+  if (split) preset.color2 = value.color2.toLowerCase();
   if (typeof value.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.time)) preset.time = value.time;
   return preset;
+}
+function presetFill(preset) {
+  if (!preset || preset.layout === 'none') return '';
+  if (preset.layout === 'single') return preset.color;
+  const direction = preset.layout === 'horizontal' ? 'to right' : 'to bottom';
+  return `linear-gradient(${direction}, ${preset.color} 50%, ${preset.color2} 50%)`;
 }
 function read() {
   return decode(JSON.parse(localStorage.getItem(modeStorage(storageKey))) ?? {});
@@ -317,7 +348,7 @@ for (const id of ids) {
 
 function openBalance(id) {
   editing = id;
-  $('edit-title').textContent = isShift() ? `修改${fields[id].name}餘額` : `新增${fields[id].name}餘額`;
+  $('edit-title').textContent = isShift() ? `修改${fields[id].name}` : `新增${fields[id].name}餘額`;
   $('balance-label').textContent = `剩餘量（${fields[id].unit}）`;
   $('balance').step = id === 'saturday' ? '1' : 'any';
   $('balance').value = data[id];
@@ -629,12 +660,26 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     if (time) appendDateLabel(button, time.time ? `${time.time} ${time.name}` : time.name);
     const colors = recordFields.map(id => gridId === 'shared-grid' ? defaultFieldColor(id) :
       data.fieldColors[id] || defaultFieldColor(id));
-    if (time) colors.push(time.color);
+    let background = '';
     if (colors.length) {
       const fills = [...new Set(colors)].map(color => `color-mix(in srgb, ${color} 48%, white)`);
       if (holiday) fills.unshift('#ffd7dc');
       const stops = fills.map((color, index) => `${color} ${100 * index / fills.length}% ${100 * (index + 1) / fills.length}%`);
-      button.style.setProperty('--date-background', fills.length === 1 ? fills[0] : `linear-gradient(90deg, ${stops.join(', ')})`);
+      background = fills.length === 1 ? fills[0] : `linear-gradient(90deg, ${stops.join(', ')})`;
+    }
+    const customFill = presetFill(time);
+    if (customFill) {
+      const existingFill = background || (holiday ? '#ffd7dc' : '');
+      const customLayer = time.layout === 'single' ? `linear-gradient(${customFill}, ${customFill})` : customFill;
+      background = existingFill ? `${customLayer} top / 100% 72% no-repeat, ${existingFill}` : customFill;
+      button.classList.toggle('has-preset-color', true);
+      const number = document.createElement('span');
+      number.className = 'date-number';
+      number.textContent = day;
+      button.firstChild.replaceWith(number);
+    }
+    if (background) {
+      button.style.setProperty('--date-background', background);
       button.classList.toggle('date-colored', true);
     }
     button.onclick = () => onPick(date);
@@ -952,9 +997,6 @@ function shiftRest(date) {
 function shiftTimeLabel(preset) {
   return preset.time ? `${preset.time} 下班（${preset.name}）` : preset.name;
 }
-function colorShiftMarker(element, color) {
-  element.style.setProperty('--preset-color', color);
-}
 $('save-credit-color').onclick = () => {
   if (!creditField) return;
   if (!save(next => { next.fieldColors[creditField] = $('credit-color').value; }, 'usage-error')) return;
@@ -1005,9 +1047,18 @@ function renderUsageButtons(fieldId) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'shift-preset';
-    button.textContent = preset.name;
     button.disabled = !usageDate;
-    colorShiftMarker(button, preset.color);
+    const fill = presetFill(preset);
+    if (fill) {
+      button.classList.toggle('has-preset-color', true);
+      button.style.setProperty('--preset-fill', fill);
+      const label = document.createElement('span');
+      label.className = 'color-chip-label';
+      label.textContent = preset.name;
+      button.append(label);
+    } else {
+      button.textContent = preset.name;
+    }
     button.onclick = () => saveShiftTime(preset);
     leave.append(button);
   }
@@ -1063,17 +1114,46 @@ $('open-custom-time').onclick = () => {
   $('time-form').hidden = !$('time-form').hidden;
   if (!$('time-form').hidden) {
     $('preset-error').textContent = '';
+    updatePresetPreview();
     $('preset-name').focus();
   }
 };
+function updatePresetPreview() {
+  const layout = $('preset-layout').value;
+  const split = layout === 'horizontal' || layout === 'vertical';
+  $('preset-color-controls').hidden = layout === 'none';
+  $('preset-second').hidden = !split;
+  $('preset-color-label').textContent = layout === 'horizontal' ? '左側顏色' :
+    layout === 'vertical' ? '上方顏色' : '顏色';
+  $('preset-second-label').textContent = layout === 'horizontal' ? '右側顏色' : '下方顏色';
+  const preset = normalizeShiftPreset({
+    name:'預覽', layout, color:$('preset-hex').value.trim(), color2:$('preset-hex-2').value.trim()
+  });
+  $('preset-preview').style.background = presetFill(preset);
+}
+$('preset-layout').onchange = updatePresetPreview;
+for (const suffix of ['', '-2']) {
+  const color = $('preset-color' + suffix);
+  const hex = $('preset-hex' + suffix);
+  color.oninput = color.onchange = () => {
+    hex.value = color.value;
+    updatePresetPreview();
+  };
+  hex.oninput = () => {
+    if (validColor(hex.value.trim())) color.value = hex.value.trim();
+    updatePresetPreview();
+  };
+}
 $('time-form').onsubmit = event => {
   event.preventDefault();
   const preset = normalizeShiftPreset({
     name:$('preset-name').value,
-    color:$('preset-color').value
+    layout:$('preset-layout').value,
+    color:$('preset-hex').value.trim(),
+    color2:$('preset-hex-2').value.trim()
   });
   if (!preset) {
-    $('preset-error').textContent = '請填寫名稱和顏色。';
+    $('preset-error').textContent = '請填寫名稱，並使用有效的顏色或六位 HEX 色碼。';
     return;
   }
   if (!save(next => {
@@ -1107,7 +1187,7 @@ function applyMode() {
     const id = card.dataset.field;
     card.hidden = !available.includes(id);
     const button = card.querySelector('.card-actions button');
-    const action = canEarn(id) ? '加班' : isShift() ? '修改餘額' : '新增';
+    const action = canEarn(id) ? '加班' : isShift() ? '修改' : '新增';
     button.textContent = action;
     button.setAttribute('aria-label', `${fields[id].name} ${action}`);
   }
