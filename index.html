@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>休假小本本</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#ffe6ee,#f6f0ff 60%,#edf6fa);min-height:100vh;color:#39264a;font:16px/1.5 system-ui,sans-serif}
+main{width:min(calc(100% - 28px),520px);margin:auto;padding:26px 0 16px}
+header{text-align:center;margin-bottom:20px}
+.bear{font-size:42px}
+h1{margin:0;font-size:30px}
+header p{margin:4px 0 0;color:#634e70}
+.card{display:flex;align-items:center;gap:10px;background:#fff;border-radius:21px;margin:11px 0;padding:10px;box-shadow:0 5px 18px #58367e16}
+button,input,select{font:inherit}
+button{cursor:pointer;border:0;color:#523377;background:#eee4fb;border-radius:13px;padding:10px 14px;min-height:44px;font-weight:700}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8256b5;outline-offset:2px}
+.open-history{display:flex;align-items:center;gap:12px;flex:1;min-width:0;text-align:left;background:transparent;color:inherit;padding:4px}
+.icon{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:17px;background:var(--tint);font-size:25px}
+.info{min-width:0;overflow-wrap:anywhere}
+.info span{display:block}
+.number{font-size:26px}
+.info small{font-size:14px;color:#6b537d;font-weight:500}
+dialog{width:min(calc(100% - 28px),420px);max-height:85vh;border:0;border-radius:23px;padding:22px;color:inherit;box-shadow:0 20px 60px #30203e44}
+dialog::backdrop{background:#3522436b}
+h2{margin:0 0 12px;font-size:22px}
+label{display:block;margin-top:12px}
+input,select{display:block;margin-top:5px;width:100%;min-height:44px;padding:8px 10px;border:1px solid #ae99bd;border-radius:11px;background:white;color:inherit}
+.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+button[type=submit]{background:#63408d;color:white}
+#status{text-align:center;min-height:24px}
+#note{color:#644e74;margin:8px 0 0}
+#error{color:#9a2145;margin:8px 0 0}
+ul{list-style:none;padding:0}
+li{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #eee4fb;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style>
+<main>
+  <header>
+    <div class="bear" aria-hidden="true">🐻</div>
+    <h1>休假小本本</h1>
+    <p>點假別查看使用紀錄</p>
+  </header>
+  <div id="cards"></div>
+  <p id="status" role="status"></p>
+</main>
+
+<dialog id="editor" aria-labelledby="edit-title">
+  <form id="edit-form">
+    <h2 id="edit-title"></h2>
+    <label for="mode">要做什麼？</label>
+    <select id="mode">
+      <option value="balance">修改餘額</option>
+      <option value="usage">登記使用</option>
+    </select>
+    <div id="date-row" hidden>
+      <label for="date">使用日期</label>
+      <input id="date" type="date" disabled>
+    </div>
+    <label id="amount-label" for="amount"></label>
+    <input id="amount" type="number" inputmode="decimal" required aria-describedby="note error">
+    <p id="note"></p>
+    <p id="error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="cancel" type="button">取消</button>
+      <button type="submit">儲存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="history" aria-labelledby="history-title">
+  <h2 id="history-title"></h2>
+  <p id="empty">目前沒有使用紀錄。</p>
+  <ul id="entries"></ul>
+  <form method="dialog" class="actions"><button type="submit">關閉</button></form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const key = 'my-leave-balances-v1';
+const fields = [
+  {id:'annual', title:'特休', unit:'天', icon:'🌷', tint:'#ffe6f0'},
+  {id:'wellness', title:'身心', unit:'天', icon:'🌿', tint:'#e3f5e9'},
+  {id:'compDays', title:'補休天數', unit:'天', icon:'🌙', tint:'#efe3ff', half:true},
+  {id:'compHours', title:'補休時數', unit:'小時', icon:'⏰', tint:'#fff0d6'}
+];
+const zero = () => Object.fromEntries(fields.map(field => [field.id, 0]));
+let data = {...zero(), history:[]};
+let active;
+const views = new Map();
+
+function read() {
+  const saved = JSON.parse(localStorage.getItem(key)) ?? {};
+  const result = zero();
+  for (const field of fields) {
+    const value = saved[field.id];
+    if (Number.isFinite(value) && value >= 0) result[field.id] = value;
+  }
+  result.history = Array.isArray(saved.history) ? saved.history : [];
+  return result;
+}
+
+try {
+  data = read();
+} catch {
+  $('status').textContent = '無法讀取已儲存的資料。';
+}
+
+function today() {
+  const now = new Date();
+  const pad = value => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+for (const field of fields) {
+  const card = document.createElement('section');
+  card.className = 'card';
+  card.style.setProperty('--tint', field.tint);
+  card.innerHTML = `
+    <button class="open-history" type="button" aria-label="查看${field.title}使用紀錄">
+      <span class="icon" aria-hidden="true">${field.icon}</span>
+      <span class="info">
+        <span>${field.title}</span>
+        <span><strong class="number"></strong> ${field.unit}</span>
+        <small>使用紀錄</small>
+      </span>
+    </button>
+    <button class="edit" type="button" aria-label="修改${field.title}">修改</button>`;
+  card.querySelector('.open-history').onclick = () => showHistory(field);
+  card.querySelector('.edit').onclick = () => openEditor(field);
+  views.set(field.id, card.querySelector('.number'));
+  $('cards').append(card);
+}
+
+function render() {
+  for (const field of fields) views.get(field.id).textContent = data[field.id];
+}
+
+function showHistory(field) {
+  const entries = data.history
+    .filter(entry => entry && entry.field === field.id)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  $('history-title').textContent = `${field.title}使用紀錄`;
+  $('empty').hidden = entries.length > 0;
+  $('entries').replaceChildren();
+  for (const entry of entries) {
+    const item = document.createElement('li');
+    const date = document.createElement('time');
+    const value = document.createElement('strong');
+    date.dateTime = entry.date;
+    date.textContent = entry.date > today() ? `${entry.date}（預排）` : entry.date;
+    value.textContent = `${entry.amount} ${field.unit}`;
+    item.append(date, value);
+    $('entries').append(item);
+  }
+  $('history').showModal();
+}
+
+function openEditor(field) {
+  active = field;
+  $('edit-title').textContent = field.title;
+  $('mode').value = 'balance';
+  $('date').value = today();
+  updateForm();
+  $('editor').showModal();
+}
+
+function updateForm() {
+  const usage = $('mode').value === 'usage';
+  $('date-row').hidden = !usage;
+  $('date').disabled = !usage;
+  $('date').required = usage;
+  $('amount-label').textContent = `${usage ? '使用量' : '剩餘量'}（${active.unit}）`;
+  $('amount').step = active.half ? '0.5' : 'any';
+  $('amount').min = usage && active.half ? '0.5' : '0';
+  $('amount').value = usage ? '' : data[active.id];
+  const unitNote = active.half ? '以半天為單位，例如 0.5、1.5。' : '';
+  $('note').textContent = usage
+    ? `目前剩 ${data[active.id]} ${active.unit}。儲存時會立即扣除。${unitNote}`
+    : unitNote;
+  $('error').hidden = true;
+}
+
+function showError(message) {
+  $('error').textContent = message;
+  $('error').hidden = false;
+}
+
+$('mode').onchange = updateForm;
+$('cancel').onclick = () => $('editor').close();
+$('edit-form').onsubmit = event => {
+  event.preventDefault();
+  const amount = $('amount').valueAsNumber;
+  const usage = $('mode').value === 'usage';
+  if (!Number.isFinite(amount) || amount < 0 || (usage && amount === 0)) {
+    showError('請輸入有效數量，使用量須大於 0。');
+    return;
+  }
+  try {
+    const updated = read();
+    if (usage && amount > updated[active.id]) {
+      showError(`餘額不足，目前剩 ${updated[active.id]} ${active.unit}。`);
+      return;
+    }
+    if (usage) {
+      updated[active.id] = Number((updated[active.id] - amount).toPrecision(15));
+      updated.history.push({field:active.id, date:$('date').value, amount});
+    } else {
+      updated[active.id] = amount;
+    }
+    localStorage.setItem(key, JSON.stringify(updated));
+    data = updated;
+  } catch {
+    showError('儲存失敗，請確認瀏覽器允許網站保存資料。');
+    return;
+  }
+  render();
+  $('editor').close();
+  $('status').textContent = usage ? `已登記${active.title}使用紀錄。` : `已更新${active.title}餘額。`;
+};
+
+window.addEventListener('storage', event => {
+  if (event.key !== key && event.key !== null) return;
+  try {
+    data = read();
+    render();
+  } catch {
+    $('status').textContent = '無法讀取更新後的資料。';
+  }
+});
+render();
+</script>
+</html>
