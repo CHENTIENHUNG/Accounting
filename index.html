@@ -135,6 +135,7 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
   <p id="selected-dates" class="muted"></p>
   <form id="usage-form">
     <div id="shift-leave-buttons" class="share-actions" hidden></div>
+    <p id="shift-rest-status" class="muted" role="status"></p>
     <input id="field" type="hidden">
     <div id="usage-quantities" class="quantities">
       <div><label for="days">天數</label><input id="days" type="number" inputmode="numeric" min="0" step="1" required></div>
@@ -202,7 +203,7 @@ const fields = {
 const ids = Object.keys(fields);
 const shiftIds = ['annual', 'wellness', 'shiftComp'];
 const activeIds = () => isShift() ? shiftIds : ids.filter(id => id !== 'shiftComp');
-const emptyData = () => ({annual:0, annualHours:0, wellness:0, saturday:0, compHours:0, shiftComp:0, history:[], shiftTimes:{}, shiftPresets:[], fieldColors:{}});
+const emptyData = () => ({annual:0, annualHours:0, wellness:0, saturday:0, compHours:0, shiftComp:0, history:[], shiftTimes:{}, shiftPresets:[], shiftRestOverrides:{}, fieldColors:{}});
 const nonnegative = value => Number.isFinite(value) && value >= 0;
 function decode(saved) {
   const result = emptyData();
@@ -229,6 +230,11 @@ function decode(saved) {
     if (Array.isArray(saved.shiftPresets)) {
       result.shiftPresets = saved.shiftPresets.map(normalizeShiftPreset).filter(Boolean)
         .map(({name, color}) => ({name, color}));
+    }
+    for (const [date, rest] of Object.entries(saved.shiftRestOverrides || {})) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date) && typeof rest === 'boolean') {
+        result.shiftRestOverrides[date] = rest;
+      }
     }
     for (const [date, value] of Object.entries(saved.shiftTimes || {})) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
@@ -329,6 +335,7 @@ function openUsage(id, date = '', credit = false) {
   creditField = credit ? id : '';
   $('cancel-error').textContent = '';
   $('preset-delete-error').textContent = '';
+  $('shift-rest-status').textContent = '';
   $('usage-title').textContent = credit ? (id === 'saturday' ? '週六上班加班' : '加班') : '登記使用';
   $('usage-quantities').hidden = credit;
   $('credit-quantity').hidden = !credit;
@@ -435,6 +442,7 @@ function renderUsage() {
   renderGrid('usage-grid', 'usage-month', 'usage-holiday-status', usageMonth,
     usageDates, date => {
     usageDate = date;
+    $('shift-rest-status').textContent = '';
     $('time-form').hidden = true;
     $('preset-delete-form').hidden = true;
     if (usageDates.has(date)) usageDates.delete(date);
@@ -446,6 +454,7 @@ function renderUsage() {
   });
 }
 function moveUsageMonth(offset) {
+  $('shift-rest-status').textContent = '';
   usageMonth = shiftMonth(usageMonth, offset);
   usageDate = '';
   $('cancel-error').textContent = '';
@@ -932,6 +941,8 @@ window.addEventListener('storage', event => {
 });
 
 function shiftRest(date) {
+  const override = data.shiftRestOverrides[date];
+  if (override !== undefined) return override;
   const count = settings.cycle;
   if (!count || !settings.start || date < settings.start) return false;
   const elapsed = (Date.parse(date) - Date.parse(settings.start)) / 86400000;
@@ -973,6 +984,23 @@ function renderUsageButtons(fieldId) {
   }
   $('open-preset-delete').hidden = !data.shiftPresets.length;
   if (!isShift()) return;
+  if (usageDate) {
+    const date = usageDate;
+    const button = document.createElement('button');
+    button.type = 'button';
+    const rest = shiftRest(date);
+    button.textContent = rest ? '取消輪休' : '輪休';
+    button.setAttribute('aria-label', `${date} ${button.textContent}`);
+    button.onclick = () => {
+      if (!save(next => { next.shiftRestOverrides[date] = !rest; }, 'cancel-error')) return;
+      render();
+      renderUsage();
+      $('shift-rest-status').textContent = `${date} 已${rest ? '取消' : '設為'}輪休。`;
+      $('shift-rest-toggle').focus();
+    };
+    button.id = 'shift-rest-toggle';
+    leave.append(button);
+  }
   for (const preset of data.shiftPresets) {
     const button = document.createElement('button');
     button.type = 'button';
