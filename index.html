@@ -169,9 +169,6 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
     <div id="credit-quantity" hidden>
       <label for="credit-amount" id="credit-label"></label>
       <input id="credit-amount" type="number" inputmode="decimal" min="0" step="any">
-      <label for="credit-color">月曆顏色</label>
-      <input id="credit-color" type="color" value="#ffcf90">
-      <button id="save-credit-color" type="button">儲存顏色</button>
     </div>
     <p id="usage-note" class="muted"></p>
     <p id="usage-error" class="error" role="alert"></p>
@@ -322,7 +319,18 @@ let creditField = '';
 const canEarn = id => id === 'saturday' || id === 'compHours';
 const isCredit = entry => entry.kind === 'credit' && canEarn(entry.field);
 const hoursPerDay = 8;
-const defaultFieldColor = id => canEarn(id) ? '#ffcf90' : '#b7e6d4';
+const civilLeaveColor = '#b7e6d4';
+const civilOvertimeColor = '#e3c58e';
+function recordColor(entry, shiftCalendar, colors) {
+  return shiftCalendar ? colors?.[entry.field] || civilLeaveColor :
+    isCredit(entry) ? civilOvertimeColor : civilLeaveColor;
+}
+function recordName(entry) {
+  if (isCredit(entry)) return fields[entry.field].name;
+  if (entry.field === 'saturday') return '週六補休';
+  if (entry.field === 'compHours') return '加班補休';
+  return fields[entry.field].name;
+}
 const usageHoursPerDay = id => id === 'shiftComp' ? 12 : hoursPerDay;
 const clean = value => Number(value.toPrecision(15));
 function describeHours(total) {
@@ -391,8 +399,8 @@ function openBalance(id) {
   $('balance-hours-row').hidden = id !== 'annual';
   $('balance-hours').disabled = id !== 'annual';
   $('balance-hours').value = data.annualHours;
-  $('balance-color-row').hidden = false;
-  $('balance-color').value = data.fieldColors[id] || defaultFieldColor(id);
+  $('balance-color-row').hidden = !isShift();
+  $('balance-color').value = data.fieldColors[id] || civilLeaveColor;
   $('balance-rgb').hidden = !isShift();
   for (const channel of balanceChannels) $(channel).disabled = !isShift();
   syncBalanceChannels();
@@ -409,7 +417,6 @@ function openUsage(id, date = '', credit = false) {
   $('usage-title').textContent = credit ? (id === 'saturday' ? '週六上班加班' : '加班') : '登記使用';
   $('usage-quantities').hidden = credit;
   $('credit-quantity').hidden = !credit;
-  if (credit) $('credit-color').value = data.fieldColors[id] || defaultFieldColor(id);
   for (const quantity of ['days', 'hours']) $(quantity).disabled = credit;
   const input = $('credit-amount');
   input.disabled = !credit;
@@ -459,14 +466,14 @@ $('balance-form').onsubmit = event => {
     $('balance-error').textContent = '請填入有效的剩餘小時，沒有則填 0。';
     return;
   }
-  const color = isShift() ? balanceRgbColor() : $('balance-color').value;
-  if (!color) {
+  const color = isShift() ? balanceRgbColor() : '';
+  if (isShift() && !color) {
     $('balance-error').textContent = '請輸入 0 到 255 的 RGB 整數。';
     return;
   }
   if (!save(next => {
     next[editing] = amount;
-    next.fieldColors[editing] = color;
+    if (isShift()) next.fieldColors[editing] = color;
     if (editing === 'annual') next.annualHours = hours;
   }, 'balance-error')) return;
   $('balance-dialog').close();
@@ -692,7 +699,6 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
   for (let day = 1; day <= last; day++) {
     const date = `${prefix}-${pad(day)}`;
     const records = entries.filter(entry => entry.date === date);
-    const recordFields = [...new Set(records.map(entry => entry.field))];
     const weekday = (view.getDay() + day - 1) % 7;
     const holiday = schedule?.holidayDates ? schedule.holidayDates[date] || '' :
       holidays ? civilHoliday(date, weekday, holidays) :
@@ -704,7 +710,7 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     button.dataset.date = date;
     button.textContent = day;
     button.classList.toggle('holiday', Boolean(holiday));
-    const names = recordFields.map(id => fields[id].name);
+    const names = [...new Set(records.map(recordName))];
     button.setAttribute('aria-label', [date, holiday, ...names, time ? shiftTimeLabel(time) : ''].filter(Boolean).join('，'));
     button.setAttribute('aria-pressed', String(activeDate instanceof Set ? activeDate.has(date) : date === activeDate));
     if (date === today) button.setAttribute('aria-current','date');
@@ -712,13 +718,11 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     if (holiday && !['週休', '輪休'].includes(holiday)) appendDateLabel(button, holiday);
     for (const name of names) appendDateLabel(button, name);
     if (time) appendDateLabel(button, time.time ? `${time.time} ${time.name}` : time.name);
-    const colors = recordFields.map(id => (schedule ? schedule.colors?.[id] : data.fieldColors[id]) ||
-      defaultFieldColor(id));
+    const colors = records.map(entry => recordColor(entry, shiftCalendar,
+      schedule ? schedule.colors : data.fieldColors));
     let background = '';
     if (colors.length) {
-      const uniqueColors = [...new Set(colors)];
-      const fills = shiftCalendar ? uniqueColors :
-        uniqueColors.map(color => `color-mix(in srgb, ${color} 48%, white)`);
+      const fills = [...new Set(colors)];
       if (holiday) fills.unshift('#ffd7dc');
       const stops = fills.map((color, index) => `${color} ${100 * index / fills.length}% ${100 * (index + 1) / fills.length}%`);
       background = fills.length === 1 ? fills[0] : `linear-gradient(90deg, ${stops.join(', ')})`;
@@ -752,7 +756,9 @@ function render() {
   for (const id of ids) {
     balances[id].textContent = balanceText(id);
     const card = balances[id].closest('.card');
-    card.style.borderLeft = data.fieldColors[id] ? `5px solid ${data.fieldColors[id]}` : '';
+    const color = isShift() ? data.fieldColors[id] || civilLeaveColor :
+      canEarn(id) ? civilOvertimeColor : civilLeaveColor;
+    card.style.borderLeft = `5px solid ${color}`;
     balances[id].closest('button').setAttribute('aria-pressed', String(filter === id));
   }
   $('filter').textContent = filter ? `紀錄篩選：${fields[filter].name}` : '';
@@ -783,7 +789,6 @@ $('usage-form').onsubmit = event => {
       const balance = clean(next[id] + earned);
       if (!Number.isFinite(balance)) return '增加量超出可儲存範圍。';
       next[id] = balance;
-      next.fieldColors[id] = $('credit-color').value;
       for (const date of dates) next.history.push({field:id, date, amount, kind:'credit'});
     }, 'usage-error')) return;
     finishRegistration(id, dates, `增加 ${earned} ${fields[id].unit}`);
@@ -869,7 +874,9 @@ function decodeSchedule(raw) {
         (entry.field === 'saturday' && !Number.isInteger(entry.amount))) {
       throw new Error('假表含有無效日期、假別或用量。');
     }
-    return {field:entry.field, date:entry.date, amount:entry.amount};
+    const record = {field:entry.field, date:entry.date, amount:entry.amount};
+    if (isCredit(entry)) record.kind = 'credit';
+    return record;
   });
   const result = {format:raw.format, sender:raw.sender, month:raw.month, name:raw.name.trim(), entries};
   const validDays = new Set(Array.from({length:lastDay}, (_, index) => `${raw.month}-${pad(index + 1)}`));
@@ -910,8 +917,8 @@ function decodeSchedule(raw) {
 function exportSchedule(monthKey, name, sender) {
   const current = read();
   const entries = current.history
-    .filter(entry => !isCredit(entry) && entry.amount > 0 && entry.date.startsWith(monthKey + '-'))
-    .map(({field, date, amount}) => ({field, date, amount}));
+    .filter(entry => entry.amount > 0 && entry.date.startsWith(monthKey + '-') &&
+      (!isShift() || !isCredit(entry)));
   const schedule = {format:'leave-month-v1', sender, month:monthKey, name, entries,
     mode:isShift() ? 'shift' : 'civil'};
   const view = viewMonth(monthKey);
@@ -919,7 +926,7 @@ function exportSchedule(monthKey, name, sender) {
   const holidays = isShift() ? null : holidaysFor(view.getFullYear());
   schedule.holidayDates = {};
   schedule.markers = {};
-  schedule.colors = Object.fromEntries([...new Set(entries.map(entry => entry.field))]
+  if (isShift()) schedule.colors = Object.fromEntries([...new Set(entries.map(entry => entry.field))]
     .filter(id => current.fieldColors[id]).map(id => [id, current.fieldColors[id]]));
   schedule.holidaysComplete = !holidays || holidays.complete;
   for (let day = 1; day <= lastDay; day++) {
@@ -939,10 +946,10 @@ function drawCalendarImage(schedule) {
   const rows = Math.ceil((view.getDay() + days) / 7);
   const tiles = Array.from({length:days}, (_, index) => {
     const date = `${schedule.month}-${pad(index + 1)}`;
-    const ids = [...new Set(schedule.entries.filter(entry => entry.date === date).map(entry => entry.field))];
+    const records = schedule.entries.filter(entry => entry.date === date);
     const holiday = schedule.holidayDates?.[date];
     const marker = schedule.markers?.[date];
-    return {holiday, marker, ids, labels:[holiday, ...ids.map(id => fields[id].name),
+    return {holiday, marker, records, labels:[holiday, ...new Set(records.map(recordName)),
       marker ? shiftTimeLabel(marker) : ''].filter(Boolean)};
   });
   const rowHeight = Math.max(62, 32 + Math.max(0, ...tiles.map(tile => tile.labels.length)) * 13);
@@ -987,7 +994,7 @@ function drawCalendarImage(schedule) {
     const x = 24 + (position % 7) * (tileWidth + gap);
     const y = 150 + Math.floor(position / 7) * rowHeight;
     rect(x,y,tileWidth,rowHeight-5,tile.holiday ? '#f9e3dd' : '#fffdfa',8);
-    const colors = tile.ids.map(id => schedule.colors?.[id] || defaultFieldColor(id));
+    const colors = [...new Set(tile.records.map(entry => recordColor(entry, schedule.mode === 'shift', schedule.colors)))];
     const fill = tile.marker && presetFill(tile.marker);
     const bar = fill ? [tile.marker.color, tile.marker.color2].filter(Boolean) : colors;
     bar.forEach((color,i) => {
@@ -1139,7 +1146,7 @@ function renderShared() {
     const amount = field.unit === '天' ? describeHours(clean(entry.amount * hoursPerDay)) :
       `${entry.amount} ${field.unit}`;
     const item = document.createElement('li');
-    item.textContent = `${entry.date}　${field.name} ${amount}`;
+    item.textContent = `${entry.date}　${recordName(entry)} ${isCredit(entry) ? '+' : ''}${amount}`;
     list.append(item);
   }
   for (const [date, marker] of markers) {
@@ -1202,13 +1209,6 @@ function shiftRest(date, overrides = data.shiftRestOverrides) {
 function shiftTimeLabel(preset) {
   return preset.time ? `${preset.time} 下班（${preset.name}）` : preset.name;
 }
-$('save-credit-color').onclick = () => {
-  if (!creditField) return;
-  if (!save(next => { next.fieldColors[creditField] = $('credit-color').value; }, 'usage-error')) return;
-  render();
-  renderUsage();
-};
-
 function renderUsageButtons(fieldId) {
   const leave = $('shift-leave-buttons');
   leave.replaceChildren();
