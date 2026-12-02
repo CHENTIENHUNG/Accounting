@@ -184,8 +184,13 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
     <label for="export-name">對方看到的名稱</label>
     <input id="export-name" maxlength="40" required>
     <p id="export-error" class="error" role="alert"></p>
-    <button id="download-schedule" type="submit">下載假表</button>
-    <button id="share-schedule" type="submit">分享假表</button>
+    <div class="share-actions">
+      <button id="share-schedule" type="submit">分享月曆圖片</button>
+      <button id="download-image" type="submit">下載 PNG</button>
+    </div>
+    <details><summary>匯入用資料檔</summary>
+      <button id="download-schedule" type="submit">下載 JSON</button>
+    </details>
   </form>
 </dialog>
 <dialog id="shared-dialog" aria-labelledby="shared-title">
@@ -689,7 +694,8 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     const holiday = schedule?.holidayDates ? schedule.holidayDates[date] || '' :
       holidays ? civilHoliday(date, weekday, holidays) :
       (schedule ? sharedRestDays?.has(date) : shiftRest(date)) ? '輪休' : '';
-    const time = gridId !== 'shared-grid' && isShift() ? data.shiftTimes[date] : '';
+    const time = schedule ? schedule.markers?.[date] :
+      isShift() ? data.shiftTimes[date] : '';
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.date = date;
@@ -703,12 +709,12 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     if (holiday && !['週休', '輪休'].includes(holiday)) appendDateLabel(button, holiday);
     for (const name of names) appendDateLabel(button, name);
     if (time) appendDateLabel(button, time.time ? `${time.time} ${time.name}` : time.name);
-    const colors = recordFields.map(id => gridId === 'shared-grid' ? defaultFieldColor(id) :
-      data.fieldColors[id] || defaultFieldColor(id));
+    const colors = recordFields.map(id => (schedule ? schedule.colors?.[id] : data.fieldColors[id]) ||
+      defaultFieldColor(id));
     let background = '';
     if (colors.length) {
       const uniqueColors = [...new Set(colors)];
-      const fills = isShift() && gridId !== 'shared-grid' ? uniqueColors :
+      const fills = shiftCalendar ? uniqueColors :
         uniqueColors.map(color => `color-mix(in srgb, ${color} 48%, white)`);
       if (holiday) fills.unshift('#ffd7dc');
       const stops = fills.map((color, index) => `${color} ${100 * index / fills.length}% ${100 * (index + 1) / fills.length}%`);
@@ -876,6 +882,17 @@ function decodeSchedule(raw) {
     result.holidayDates = Object.fromEntries(holidays);
     result.holidaysComplete = raw.holidaysComplete !== false;
   }
+  if (raw.markers && typeof raw.markers === 'object') {
+    result.markers = {};
+    for (const [date, value] of Object.entries(raw.markers)) {
+      const preset = normalizeShiftPreset(value);
+      if (validDays.has(date) && preset) result.markers[date] = preset;
+    }
+  }
+  if (raw.colors && typeof raw.colors === 'object') {
+    result.colors = Object.fromEntries(Object.entries(raw.colors)
+      .filter(([id, color]) => Object.hasOwn(fields, id) && validColor(color)));
+  }
   if (raw.mode === undefined) return result;
   if (raw.mode !== 'civil' && raw.mode !== 'shift') throw new Error('假表的放假設定有誤。');
   result.mode = raw.mode;
@@ -898,6 +915,9 @@ function exportSchedule(monthKey, name, sender) {
   const lastDay = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
   const holidays = isShift() ? null : holidaysFor(view.getFullYear());
   schedule.holidayDates = {};
+  schedule.markers = {};
+  schedule.colors = Object.fromEntries([...new Set(entries.map(entry => entry.field))]
+    .filter(id => current.fieldColors[id]).map(id => [id, current.fieldColors[id]]));
   schedule.holidaysComplete = !holidays || holidays.complete;
   for (let day = 1; day <= lastDay; day++) {
     const date = `${monthKey}-${pad(day)}`;
@@ -905,8 +925,80 @@ function exportSchedule(monthKey, name, sender) {
     const label = holidays ? civilHoliday(date, weekday, holidays) :
       shiftRest(date, current.shiftRestOverrides) ? '輪休' : '';
     if (label) schedule.holidayDates[date] = label;
+    if (isShift() && current.shiftTimes[date]) schedule.markers[date] = current.shiftTimes[date];
   }
   return decodeSchedule(schedule);
+}
+
+function drawCalendarImage(schedule) {
+  const view = viewMonth(schedule.month);
+  const days = new Date(view.getFullYear(), view.getMonth()+1, 0).getDate();
+  const rows = Math.ceil((view.getDay() + days) / 7);
+  const tiles = Array.from({length:days}, (_, index) => {
+    const date = `${schedule.month}-${pad(index + 1)}`;
+    const ids = [...new Set(schedule.entries.filter(entry => entry.date === date).map(entry => entry.field))];
+    const holiday = schedule.holidayDates?.[date];
+    const marker = schedule.markers?.[date];
+    return {holiday, marker, ids, labels:[holiday, ...ids.map(id => fields[id].name),
+      marker ? shiftTimeLabel(marker) : ''].filter(Boolean)};
+  });
+  const rowHeight = Math.max(62, 32 + Math.max(0, ...tiles.map(tile => tile.labels.length)) * 13);
+  const width = 540;
+  const height = 174 + rows * rowHeight;
+  const canvas = document.createElement('canvas');
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('此瀏覽器無法產生月曆圖片。');
+  ctx.scale(2, 2);
+  ctx.textBaseline = 'top';
+  const rect = (x,y,w,h,fill,radius=0) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.roundRect(x,y,w,h,radius);
+    ctx.fill();
+  };
+  const text = (value,x,y,size,fill,maxWidth,weight=500) => {
+    ctx.fillStyle = fill;
+    ctx.font = `${weight} ${size}px system-ui, "PingFang TC", sans-serif`;
+    let label = value;
+    if (ctx.measureText(label).width > maxWidth) {
+      const chars = Array.from(label);
+      do { chars.pop(); label = chars.join('') + '…'; }
+      while (chars.length && ctx.measureText(label).width > maxWidth);
+    }
+    ctx.fillText(label,x,y);
+  };
+  rect(0,0,width,height,'#f4f1ea');
+  rect(0,0,width,112,'#172b29');
+  rect(24,24,26,3,'#d9b378',1.5);
+  text(schedule.name, 24, 36, 18, '#e5d8c3', 480, 600);
+  text(`${view.getFullYear()} 年 ${view.getMonth()+1} 月｜月曆假表`, 24, 64, 30, '#fffaf0', 492, 700);
+  const tileWidth = 66;
+  const gap = 5;
+  Array.from('日一二三四五六').forEach((name,index) => {
+    text(name,24+index*(tileWidth+gap)+25,126,14,index === 0 || index === 6 ? '#a14d4a' : '#4a5851',20,700);
+  });
+  for (const [index, tile] of tiles.entries()) {
+    const position = index + view.getDay();
+    const x = 24 + (position % 7) * (tileWidth + gap);
+    const y = 150 + Math.floor(position / 7) * rowHeight;
+    rect(x,y,tileWidth,rowHeight-5,tile.holiday ? '#f9e3dd' : '#fffdfa',8);
+    const colors = tile.ids.map(id => schedule.colors?.[id] || defaultFieldColor(id));
+    const fill = tile.marker && presetFill(tile.marker);
+    const bar = fill ? [tile.marker.color, tile.marker.color2].filter(Boolean) : colors;
+    bar.forEach((color,i) => {
+      const vertical = fill && tile.marker.layout === 'vertical';
+      const barWidth = tileWidth-16;
+      rect(x+8+(vertical ? 0 : i*barWidth/bar.length), y+7+(vertical ? i*2 : 0),
+        vertical ? barWidth : barWidth/bar.length, vertical ? 2 : 4,color);
+    });
+    text(String(index+1),x+8,y+13,15,tile.holiday ? '#9b403b' : '#223d39',50,750);
+    tile.labels.forEach((label,i) => text(label,x+8,y+32+i*13,10.5,
+      label === tile.holiday ? '#903d3a' : '#283f3b',50,600));
+  }
+  const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), char => char.charCodeAt(0));
+  return new File([bytes], `假表-${schedule.month}.png`, {type:'image/png'});
 }
 
 $('open-export').onclick = () => {
@@ -929,11 +1021,13 @@ $('export-form').onsubmit = async event => {
     const sender = profile?.sender || Array.from(crypto.getRandomValues(new Uint8Array(16)),
       byte => byte.toString(16).padStart(2,'0')).join('');
     const schedule = exportSchedule(dateKey(month).slice(0,7), $('export-name').value.trim(), sender);
-    const file = new File([JSON.stringify(schedule)], `假表-${schedule.month}.json`, {type:'application/json'});
-    if (file.size > maxFileBytes) throw new Error('這個月的假表超出可分享的大小。');
+    const json = event.submitter === $('download-schedule');
+    const file = json ? new File([JSON.stringify(schedule)], `假表-${schedule.month}.json`, {type:'application/json'}) :
+      drawCalendarImage(schedule);
+    if (json && file.size > maxFileBytes) throw new Error('這個月的假表超出可分享的大小。');
     const shareData = {files:[file]};
     if (sharing && (typeof navigator.share !== 'function' || !navigator.canShare?.(shareData))) {
-      $('export-error').textContent = '此瀏覽器無法直接分享假表檔，請按「下載假表」，再從「檔案」分享。';
+      $('export-error').textContent = '此瀏覽器無法直接分享圖片，請按「下載 PNG」，再從「檔案」分享。';
       return;
     }
     localStorage.setItem(modeStorage(profileKey), JSON.stringify({sender, name:schedule.name}));
@@ -945,7 +1039,7 @@ $('export-form').onsubmit = async event => {
         $('share-status').textContent = '假表已交給手機的分享功能。';
       } catch (error) {
         if (error.name !== 'AbortError') {
-          $('export-error').textContent = '無法開啟檔案分享，請改用「下載假表」。';
+          $('export-error').textContent = '無法開啟圖片分享，請改用「下載 PNG」。';
         }
       } finally {
         $('share-schedule').disabled = false;
@@ -1029,7 +1123,9 @@ function renderShared() {
   const entries = schedule.entries.filter(entry => !sharedDate || entry.date === sharedDate)
     .sort((a,b) => a.date.localeCompare(b.date));
   $('shared-all').hidden = !sharedDate;
-  $('shared-empty').textContent = entries.length ? '' : sharedDate ? `${sharedDate} 沒有請假紀錄。` : '這個月沒有請假紀錄。';
+  const markers = Object.entries(schedule.markers || {})
+    .filter(([date]) => !sharedDate || date === sharedDate);
+  $('shared-empty').textContent = entries.length || markers.length ? '' : sharedDate ? `${sharedDate} 沒有請假紀錄。` : '這個月沒有請假紀錄。';
   const list = $('shared-history');
   list.replaceChildren();
   for (const entry of entries) {
@@ -1038,6 +1134,11 @@ function renderShared() {
       `${entry.amount} ${field.unit}`;
     const item = document.createElement('li');
     item.textContent = `${entry.date}　${field.name} ${amount}`;
+    list.append(item);
+  }
+  for (const [date, marker] of markers) {
+    const item = document.createElement('li');
+    item.textContent = `${date}　${shiftTimeLabel(marker)}`;
     list.append(item);
   }
 }
