@@ -236,10 +236,10 @@ for (const id of ids) {
   const card = document.createElement('div');
   card.className = 'card';
   card.innerHTML = `<button type="button" class="card-main" aria-pressed="false"><span class="icon" aria-hidden="true">${field.icon}</span>${field.name} <strong class="number"></strong></button>
-    <div class="card-actions"><button type="button" aria-label="${canEarn(id) ? field.name + '加班日' : '修改' + field.name + '餘額'}">${canEarn(id) ? '加班日' : '修改餘額'}</button><button type="button" aria-label="登記${field.name}使用">登記使用</button></div>`;
+    <div class="card-actions"><button type="button" aria-label="${canEarn(id) ? field.name + '加班日' : '修改' + field.name + '餘額'}">${canEarn(id) ? '加班日' : '修改餘額'}</button></div>`;
   card.dataset.field = id;
   balances[id] = card.querySelector('.number');
-  const [history, edit, register] = card.querySelectorAll('button');
+  const [history, edit] = card.querySelectorAll('button');
   history.onclick = () => {
     filter = filter === id ? '' : id;
     if (filter) {
@@ -254,9 +254,7 @@ for (const id of ids) {
     $('calendar').scrollIntoView({block:'start'});
   };
   edit.onclick = () => canEarn(id) ? openUsage(id, '', true) : openBalance(id);
-  register.onclick = () => openUsage(id);
   $('cards').append(card);
-
 }
 
 function openBalance(id) {
@@ -285,17 +283,16 @@ function openUsage(id, date = '', credit = false) {
   input.disabled = !credit;
   input.required = credit;
   input.step = id === 'saturday' ? '1' : 'any';
-  input.value = id === 'saturday' ? '1' : '';
+  input.value = credit ? '1' : '';
   $('credit-label').textContent = credit ? `增加${id === 'saturday' ? '次數（次）' : '時數（小時）'}` : '';
   $('usage-submit').textContent = credit ? '儲存加班紀錄' : '儲存使用紀錄';
   usageMonth = new Date(month);
-  usageDate = date || (credit && dateKey(new Date()).startsWith(dateKey(month).slice(0,7)) ? dateKey(new Date()) : '');
+  usageDate = date;
   usageDates.clear();
   if (usageDate) usageDates.add(usageDate);
   $('time-form').hidden = true;
   $('field').value = id || filter || 'annual';
-  $('days').value = 1;
-  $('hours').value = 0;
+  resetUsageAmount();
   $('usage-error').textContent = '';
   renderUsage();
   $('usage-dialog').showModal();
@@ -359,8 +356,9 @@ function renderUsage() {
   const note = creditField ? '儲存後增加餘額。' : id === 'saturday' ? '每 4 小時扣 1 次，1 天扣 2 次。' : '1 天以 8 小時計算。';
   $('usage-note').textContent = `剩餘 ${balanceText(id)}。${note}`;
   $('shift-time-actions').hidden = !isShift() || !usageDate;
-  $('selected-dates').textContent = creditField ? '' :
-    usageDates.size ? `已選 ${usageDates.size} 天，可再點日期增減，使用量按每一天計算。` : '可點選多個日期。';
+  const quantityLabel = creditField ? '增加量' : '使用量';
+  $('selected-dates').textContent = usageDates.size ?
+    `已選 ${usageDates.size} 天，可再點日期增減，${quantityLabel}按每一天計算。` : '可點選多個日期。';
   $('day-title').textContent = usageDate ? `${usageDate} 紀錄` : '請選擇日期';
   historyList($('day-history'), data.history.filter(entry => entry.date === usageDate), false);
   if (isShift() && data.shiftTimes[usageDate]) {
@@ -375,13 +373,11 @@ function renderUsage() {
     $('day-history').append(item);
   }
   renderGrid('usage-grid', 'usage-month', 'usage-holiday-status', usageMonth,
-    creditField ? usageDate : usageDates, date => {
+    usageDates, date => {
     usageDate = date;
     $('time-form').hidden = true;
-    if (!creditField) {
-      if (usageDates.has(date)) usageDates.delete(date);
-      else usageDates.add(date);
-    }
+    if (usageDates.has(date)) usageDates.delete(date);
+    else usageDates.add(date);
     $('cancel-error').textContent = '';
     $('usage-error').textContent = '';
     renderUsage();
@@ -397,7 +393,13 @@ function moveUsageMonth(offset) {
 }
 $('usage-prev').onclick = () => moveUsageMonth(-1);
 $('usage-next').onclick = () => moveUsageMonth(1);
+function resetUsageAmount() {
+  const hourly = $('field').value === 'compHours';
+  $('days').value = hourly ? 0 : 1;
+  $('hours').value = hourly ? 1 : 0;
+}
 $('field').onchange = () => {
+  resetUsageAmount();
   $('usage-error').textContent = '';
   renderUsage();
 };
@@ -607,21 +609,23 @@ function render() {
 
 $('usage-form').onsubmit = event => {
   event.preventDefault();
+  const dates = [...usageDates].sort();
   if (creditField) {
     const id = creditField;
     const amount = $('credit-amount').valueAsNumber;
-    if (!usageDate || !Number.isFinite(amount) || amount <= 0 ||
+    if (!dates.length || !Number.isFinite(amount) || amount <= 0 ||
         (id === 'saturday' && !Number.isInteger(amount))) {
       $('usage-error').textContent = '請選擇日期，並填入有效的增加量。';
       return;
     }
+    const earned = clean(amount * dates.length);
     if (!save(next => {
-      const balance = clean(next[id] + amount);
+      const balance = clean(next[id] + earned);
       if (!Number.isFinite(balance)) return '增加量超出可儲存範圍。';
       next[id] = balance;
-      next.history.push({field:id, date:usageDate, amount, kind:'credit'});
+      for (const date of dates) next.history.push({field:id, date, amount, kind:'credit'});
     }, 'usage-error')) return;
-    finishRegistration(id, `增加 ${amount} ${fields[id].unit}`);
+    finishRegistration(id, dates, `增加 ${earned} ${fields[id].unit}`);
     return;
   }
   const id = $('field').value;
@@ -637,7 +641,6 @@ $('usage-form').onsubmit = event => {
     return;
   }
   const amount = clean(total / ({天:8, 次:4, 小時:1}[fields[id].unit]));
-  const dates = [...usageDates].sort();
   const charge = clean(amount * dates.length);
   const totalHours = clean(total * dates.length);
   if (!Number.isFinite(charge) || !Number.isFinite(totalHours)) {
@@ -660,18 +663,18 @@ $('usage-form').onsubmit = event => {
     }
     for (const date of dates) next.history.push({field:id, date, amount});
   }, 'usage-error')) return;
-  usageDate = dates.includes(usageDate) ? usageDate : dates.at(-1);
-  usageMonth = viewMonth(usageDate);
-  finishRegistration(id, `共 ${dates.length} 天，扣除 ${fields[id].unit === '天' ? describeHours(totalHours) : `${charge} ${fields[id].unit}`}`);
+  finishRegistration(id, dates, `扣除 ${fields[id].unit === '天' ? describeHours(totalHours) : `${charge} ${fields[id].unit}`}`);
 };
 
-function finishRegistration(id, change) {
-  selected = usageDate;
-  month = new Date(usageMonth);
+function finishRegistration(id, dates, change) {
+  const currentMonth = dateKey(usageMonth).slice(0,7);
+  selected = dates.includes(usageDate) ? usageDate :
+    dates.findLast(date => date.startsWith(currentMonth + '-')) || dates.at(-1);
+  month = viewMonth(selected);
   if (filter && filter !== id) filter = '';
   $('usage-dialog').close();
   render();
-  $('status').textContent = `已登記 ${selected} 的${fields[id].name}，${change}。`;
+  $('status').textContent = `已登記 ${dates.length} 天的${fields[id].name}，${change}。`;
 }
 
 const shareStorageKey = 'my-leave-shared-schedules-v1';
