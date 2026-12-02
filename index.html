@@ -30,6 +30,7 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
 #shift-leave-buttons button{max-width:100%;overflow-wrap:anywhere}
 #preset-options label{display:flex;gap:8px;align-items:center}
 #preset-options input{width:auto;min-height:auto}
+.rgb-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 </style>
 </head>
 <body>
@@ -66,6 +67,11 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
     <div id="balance-color-row" hidden>
       <label for="balance-color">假別顏色</label>
       <input id="balance-color" type="color" value="#175848">
+      <div id="balance-rgb" class="rgb-fields" hidden>
+        <div><label for="balance-red">紅 R</label><input id="balance-red" type="number" inputmode="numeric" min="0" max="255" step="1"></div>
+        <div><label for="balance-green">綠 G</label><input id="balance-green" type="number" inputmode="numeric" min="0" max="255" step="1"></div>
+        <div><label for="balance-blue">藍 B</label><input id="balance-blue" type="number" inputmode="numeric" min="0" max="255" step="1"></div>
+      </div>
     </div>
     <p id="balance-error" class="error" role="alert"></p>
     <button type="submit">儲存</button>
@@ -346,6 +352,27 @@ for (const id of ids) {
   $('cards').append(card);
 }
 
+const balanceChannels = ['balance-red', 'balance-green', 'balance-blue'];
+
+function syncBalanceChannels() {
+  const hex = $('balance-color').value;
+  balanceChannels.forEach((channel, index) => {
+    $(channel).value = parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16);
+  });
+}
+function balanceRgbColor() {
+  const values = balanceChannels.map(channel => $(channel).valueAsNumber);
+  if (!values.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) return '';
+  return '#' + values.map(value => value.toString(16).padStart(2, '0')).join('');
+}
+$('balance-color').oninput = $('balance-color').onchange = syncBalanceChannels;
+for (const channel of balanceChannels) {
+  $(channel).oninput = () => {
+    const color = balanceRgbColor();
+    if (color) $('balance-color').value = color;
+  };
+}
+
 function openBalance(id) {
   editing = id;
   $('edit-title').textContent = isShift() ? `修改${fields[id].name}` : `新增${fields[id].name}餘額`;
@@ -357,6 +384,9 @@ function openBalance(id) {
   $('balance-hours').value = data.annualHours;
   $('balance-color-row').hidden = false;
   $('balance-color').value = data.fieldColors[id] || defaultFieldColor(id);
+  $('balance-rgb').hidden = !isShift();
+  for (const channel of balanceChannels) $(channel).disabled = !isShift();
+  syncBalanceChannels();
   $('balance-error').textContent = '';
   $('balance-dialog').showModal();
   $('balance').focus();
@@ -420,9 +450,14 @@ $('balance-form').onsubmit = event => {
     $('balance-error').textContent = '請填入有效的剩餘小時，沒有則填 0。';
     return;
   }
+  const color = isShift() ? balanceRgbColor() : $('balance-color').value;
+  if (!color) {
+    $('balance-error').textContent = '請輸入 0 到 255 的 RGB 整數。';
+    return;
+  }
   if (!save(next => {
     next[editing] = amount;
-    next.fieldColors[editing] = $('balance-color').value;
+    next.fieldColors[editing] = color;
     if (editing === 'annual') next.annualHours = hours;
   }, 'balance-error')) return;
   $('balance-dialog').close();
@@ -662,7 +697,9 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
       data.fieldColors[id] || defaultFieldColor(id));
     let background = '';
     if (colors.length) {
-      const fills = [...new Set(colors)].map(color => `color-mix(in srgb, ${color} 48%, white)`);
+      const uniqueColors = [...new Set(colors)];
+      const fills = isShift() && gridId !== 'shared-grid' ? uniqueColors :
+        uniqueColors.map(color => `color-mix(in srgb, ${color} 48%, white)`);
       if (holiday) fills.unshift('#ffd7dc');
       const stops = fills.map((color, index) => `${color} ${100 * index / fills.length}% ${100 * (index + 1) / fills.length}%`);
       background = fills.length === 1 ? fills[0] : `linear-gradient(90deg, ${stops.join(', ')})`;
