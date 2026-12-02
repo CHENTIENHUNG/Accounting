@@ -21,7 +21,7 @@ dialog::backdrop{background:#27143580}
 .shared-people button{max-width:100%;overflow-wrap:anywhere}
 #shared-title{overflow-wrap:anywhere}
 .shift-preset.has-preset-color{background:var(--preset-fill);color:#291b37}
-.color-chip-label,.grid button.has-preset-color small,.grid button.has-preset-color .date-number{background:#ffffffe6;color:#291b37;border-radius:4px;padding:0 3px}
+.color-chip-label{background:#ffffffe6;color:#291b37;border-radius:4px;padding:0 3px}
 .preset-preview{min-height:28px;border:1px solid #a992bf;border-radius:6px;margin-top:8px}
 #shift-leave-buttons button{text-align:left}
 #shift-leave-buttons small{display:block}
@@ -668,14 +668,7 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
       background = fills.length === 1 ? fills[0] : `linear-gradient(90deg, ${stops.join(', ')})`;
     }
     const customFill = presetFill(time);
-    if (customFill) {
-      background = customFill;
-      button.classList.toggle('has-preset-color', true);
-      const number = document.createElement('span');
-      number.className = 'date-number';
-      number.textContent = day;
-      button.firstChild.replaceWith(number);
-    }
+    if (customFill) background = customFill;
     if (background) {
       button.style.setProperty('--date-background', background);
       button.classList.toggle('date-colored', true);
