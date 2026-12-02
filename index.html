@@ -11,13 +11,10 @@
 .card-actions{display:flex;gap:8px;width:100%;justify-content:flex-end}
 dialog{width:min(460px,calc(100% - 24px));max-height:90vh;max-height:90dvh;border:0;border-radius:22px;padding:16px;color:inherit}
 dialog::backdrop{background:#27143580}
-.grid button.has-leave{background:#d9f1e8;color:#175848}
 .grid button.holiday{background:#ffd7dc;color:#872338}
 .grid button[aria-pressed=true]{box-shadow:inset 0 0 0 3px #65418b}
-.grid button[aria-pressed=true]:not(.holiday):not(.has-leave){background:#65418b;color:white}
+.grid button[aria-pressed=true]:not(.holiday):not(.date-colored){background:#65418b;color:white}
 .entries .cancel-leave{margin-left:8px;background:#ffe5eb;color:#872338}
-.grid .credit-mark{color:#794509;background:#ffe9c7;border-radius:8px}
-.grid .leave-mark{color:#175848;background:#d9f1e8;border-radius:8px}
 .grid small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .quantities{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .share-actions,.shared-people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
@@ -27,8 +24,11 @@ dialog::backdrop{background:#27143580}
 .grid .shift-preset{border-radius:4px;padding-left:2px;text-align:left}
 #shift-leave-buttons button{text-align:left}
 #shift-leave-buttons small{display:block}
-.preset-item{display:inline-flex;gap:4px;align-items:center}
-.grid .field-color{border-radius:5px;color:inherit}
+details > summary{cursor:pointer;font-weight:700;padding:6px 0}
+.grid button.date-colored,.grid button.date-colored[aria-pressed=true]{background:var(--date-background);color:#291b37}
+#shift-leave-buttons button{max-width:100%;overflow-wrap:anywhere}
+#preset-options label{display:flex;gap:8px;align-items:center}
+#preset-options input{width:auto;min-height:auto}
 </style>
 </head>
 <body>
@@ -92,11 +92,11 @@ dialog::backdrop{background:#27143580}
     <h2>本月他人假表</h2>
     <div id="shared-people" class="shared-people"></div>
   </div>
-  <section aria-labelledby="history-title">
-    <h2 id="history-title">本月紀錄</h2>
+  <details>
+    <summary>本月紀錄</summary>
     <p id="empty" class="muted"></p>
     <ul id="month-history" class="entries"></ul>
-  </section>
+  </details>
 </section>
 <div id="cards"></div>
 <dialog id="usage-dialog" aria-labelledby="usage-title">
@@ -108,14 +108,20 @@ dialog::backdrop{background:#27143580}
   </div>
   <div id="usage-grid" class="grid"></div>
   <p id="usage-holiday-status" class="muted" role="status"></p>
-  <h2 id="day-title"></h2>
-  <ul id="day-history" class="entries"></ul>
+  <details id="day-details">
+    <summary id="day-title"></summary>
+    <ul id="day-history" class="entries"></ul>
+  </details>
   <p id="cancel-error" class="error" role="alert"></p>
   <div id="shift-time-actions" hidden>
     <div class="share-actions">
-      <div id="shift-presets" class="share-actions"></div>
       <button id="open-custom-time" type="button">自訂</button>
+      <button id="open-preset-delete" type="button" hidden>刪除</button>
     </div>
+    <form id="preset-delete-form" hidden>
+      <fieldset><legend>選擇要刪除的自訂按鈕</legend><div id="preset-options"></div></fieldset>
+      <button type="submit">刪除所選按鈕</button>
+    </form>
     <form id="time-form" hidden>
       <label for="preset-name">按鈕名稱</label>
       <input id="preset-name" maxlength="24" required>
@@ -129,7 +135,7 @@ dialog::backdrop{background:#27143580}
   <p id="selected-dates" class="muted"></p>
   <form id="usage-form">
     <div id="shift-leave-buttons" class="share-actions" hidden></div>
-    <div id="usage-field"><label for="field">使用假別</label><select id="field"></select></div>
+    <input id="field" type="hidden">
     <div id="usage-quantities" class="quantities">
       <div><label for="days">天數</label><input id="days" type="number" inputmode="numeric" min="0" step="1" required></div>
       <div><label for="hours">額外小時</label><input id="hours" type="number" inputmode="decimal" min="0" step="any" required></div>
@@ -137,6 +143,9 @@ dialog::backdrop{background:#27143580}
     <div id="credit-quantity" hidden>
       <label for="credit-amount" id="credit-label"></label>
       <input id="credit-amount" type="number" inputmode="decimal" min="0" step="any">
+      <label for="credit-color">月曆顏色</label>
+      <input id="credit-color" type="color" value="#ffcf90">
+      <button id="save-credit-color" type="button">儲存顏色</button>
     </div>
     <p id="usage-note" class="muted"></p>
     <p id="usage-error" class="error" role="alert"></p>
@@ -158,8 +167,11 @@ dialog::backdrop{background:#27143580}
   <p id="shared-holiday-status" class="muted"></p>
   <div id="shared-grid" class="grid"></div>
   <button id="shared-all" type="button" hidden>顯示整月</button>
-  <p id="shared-empty" class="muted"></p>
-  <ul id="shared-history" class="entries"></ul>
+  <details>
+    <summary>假表紀錄</summary>
+    <p id="shared-empty" class="muted"></p>
+    <ul id="shared-history" class="entries"></ul>
+  </details>
   <form id="rename-form">
     <label for="shared-name">顯示名稱</label>
     <input id="shared-name" maxlength="40" required>
@@ -209,7 +221,7 @@ function decode(saved) {
           ? {...entry, field:'saturday', amount:entry.amount * 2}
           : entry);
   }
-  for (const id of ['annual', 'wellness']) {
+  for (const id of ids) {
     const color = saved.fieldColors?.[id];
     if (validColor(color)) result.fieldColors[id] = color;
   }
@@ -258,6 +270,7 @@ let creditField = '';
 const canEarn = id => id === 'saturday' || id === 'compHours';
 const isCredit = entry => entry.kind === 'credit' && canEarn(entry.field);
 const hoursPerDay = 8;
+const defaultFieldColor = id => canEarn(id) ? '#ffcf90' : '#b7e6d4';
 const usageHoursPerDay = id => id === 'shiftComp' ? 12 : hoursPerDay;
 const clean = value => Number(value.toPrecision(15));
 function describeHours(total) {
@@ -305,8 +318,8 @@ function openBalance(id) {
   $('balance-hours-row').hidden = id !== 'annual';
   $('balance-hours').disabled = id !== 'annual';
   $('balance-hours').value = data.annualHours;
-  $('balance-color-row').hidden = isShift();
-  $('balance-color').value = data.fieldColors[id] || '#175848';
+  $('balance-color-row').hidden = false;
+  $('balance-color').value = data.fieldColors[id] || defaultFieldColor(id);
   $('balance-error').textContent = '';
   $('balance-dialog').showModal();
   $('balance').focus();
@@ -317,9 +330,9 @@ function openUsage(id, date = '', credit = false) {
   $('cancel-error').textContent = '';
   $('preset-delete-error').textContent = '';
   $('usage-title').textContent = credit ? (id === 'saturday' ? '週六上班加班' : '加班') : '登記使用';
-  $('usage-field').hidden = credit || isShift();
   $('usage-quantities').hidden = credit;
   $('credit-quantity').hidden = !credit;
+  if (credit) $('credit-color').value = data.fieldColors[id] || defaultFieldColor(id);
   for (const quantity of ['days', 'hours']) $(quantity).disabled = credit;
   const input = $('credit-amount');
   input.disabled = !credit;
@@ -333,6 +346,8 @@ function openUsage(id, date = '', credit = false) {
   usageDates.clear();
   if (usageDate) usageDates.add(usageDate);
   $('time-form').hidden = true;
+  $('preset-delete-form').hidden = true;
+  $('day-details').open = false;
   $('field').value = id || filter || 'annual';
   resetUsageAmount();
   $('usage-error').textContent = '';
@@ -369,7 +384,7 @@ $('balance-form').onsubmit = event => {
   }
   if (!save(next => {
     next[editing] = amount;
-    if (!isShift()) next.fieldColors[editing] = $('balance-color').value;
+    next.fieldColors[editing] = $('balance-color').value;
     if (editing === 'annual') next.annualHours = hours;
   }, 'balance-error')) return;
   $('balance-dialog').close();
@@ -399,7 +414,7 @@ function renderUsage() {
   const note = creditField ? '儲存後增加餘額。' : id === 'saturday' ? '每 4 小時扣 1 次，1 天扣 2 次。' : `1 天以 ${usageHoursPerDay(id)} 小時計算。`;
   $('usage-note').textContent = `剩餘 ${balanceText(id)}。${note}`;
   $('shift-time-actions').hidden = !isShift() || !usageDate;
-  renderShiftButtons(id);
+  renderUsageButtons(id);
   const quantityLabel = creditField ? '增加量' : '使用量';
   $('selected-dates').textContent = usageDates.size ?
     `已選 ${usageDates.size} 天，可再點日期增減，${quantityLabel}按每一天計算。` : '可點選多個日期。';
@@ -421,6 +436,7 @@ function renderUsage() {
     usageDates, date => {
     usageDate = date;
     $('time-form').hidden = true;
+    $('preset-delete-form').hidden = true;
     if (usageDates.has(date)) usageDates.delete(date);
     else usageDates.add(date);
     $('cancel-error').textContent = '';
@@ -441,7 +457,7 @@ $('usage-next').onclick = () => moveUsageMonth(1);
 function resetUsageAmount() {
   const hourly = fields[$('field').value]?.unit === '小時';
   $('days').value = hourly ? 0 : 1;
-  $('hours').value = hourly ? 1 : 0;
+  $('hours').value = $('field').value === 'shiftComp' ? 12 : hourly ? 1 : 0;
 }
 $('field').onchange = () => {
   resetUsageAmount();
@@ -583,8 +599,7 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
   for (let day = 1; day <= last; day++) {
     const date = `${prefix}-${pad(day)}`;
     const records = entries.filter(entry => entry.date === date);
-    const credits = records.filter(isCredit).length;
-    const count = records.length - credits;
+    const recordFields = [...new Set(records.map(entry => entry.field))];
     const weekday = (view.getDay() + day - 1) % 7;
     const weekend = weekday === 0 || weekday === 6;
     const holiday = holidays ? holidays.dates[date] || (!holidays.complete && weekend ? '週休' : '') :
@@ -595,49 +610,34 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     button.dataset.date = date;
     button.textContent = day;
     button.classList.toggle('holiday', Boolean(holiday));
-    button.classList.toggle('has-leave', count > 0);
-    button.setAttribute('aria-label', [date, holiday, count ? `${count} 筆請假` : '', credits ? `${credits} 筆加班` : '', time ? shiftTimeLabel(time) : ''].filter(Boolean).join('，'));
+    const names = recordFields.map(id => fields[id].name);
+    button.setAttribute('aria-label', [date, holiday, ...names, time ? shiftTimeLabel(time) : ''].filter(Boolean).join('，'));
     button.setAttribute('aria-pressed', String(activeDate instanceof Set ? activeDate.has(date) : date === activeDate));
     if (date === today) button.setAttribute('aria-current','date');
-    if (holiday) {
-      button.title = holiday;
-      const label = document.createElement('small');
-      label.textContent = holiday;
-      button.append(label);
-    }
-    if (count || date === today) {
-      const mark = document.createElement('small');
-      mark.classList.toggle('leave-mark', count > 0);
-      mark.textContent = [date === today ? '今' : '', count ? `請${count}` : ''].filter(Boolean).join(' ');
-      button.append(mark);
-    }
-    if (credits) {
-      const mark = document.createElement('small');
-      mark.className = 'credit-mark';
-      mark.textContent = `加${credits}`;
-      button.append(mark);
-    }
-    if (gridId !== 'shared-grid' && !isShift()) {
-      const coloredFields = new Set(records.filter(entry => data.fieldColors[entry.field]).map(entry => entry.field));
-      for (const id of coloredFields) {
-        const label = document.createElement('small');
-        label.className = 'shift-preset field-color';
-        colorShiftMarker(label, data.fieldColors[id]);
-        label.textContent = fields[id].name;
-        button.append(label);
-      }
-    }
-    if (time) {
-      const label = document.createElement('small');
-      label.className = 'shift-preset';
-      colorShiftMarker(label, time.color);
-      label.textContent = time.time ? `${time.time} ${time.name}` : time.name;
-      button.append(label);
+    if (holiday) button.title = holiday;
+    if (holiday && !['週休', '輪休'].includes(holiday)) appendDateLabel(button, holiday);
+    for (const name of names) appendDateLabel(button, name);
+    if (time) appendDateLabel(button, time.time ? `${time.time} ${time.name}` : time.name);
+    const colors = recordFields.map(id => gridId === 'shared-grid' ? defaultFieldColor(id) :
+      data.fieldColors[id] || defaultFieldColor(id));
+    if (time) colors.push(time.color);
+    if (colors.length) {
+      const fills = [...new Set(colors)].map(color => `color-mix(in srgb, ${color} 48%, white)`);
+      if (holiday) fills.unshift('#ffd7dc');
+      const stops = fills.map((color, index) => `${color} ${100 * index / fills.length}% ${100 * (index + 1) / fills.length}%`);
+      button.style.setProperty('--date-background', fills.length === 1 ? fills[0] : `linear-gradient(90deg, ${stops.join(', ')})`);
+      button.classList.toggle('date-colored', true);
     }
     button.onclick = () => onPick(date);
     grid.append(button);
     if (date === focusedDate) button.focus();
   }
+}
+
+function appendDateLabel(button, name) {
+  const label = document.createElement('small');
+  label.textContent = name;
+  button.append(label);
 }
 
 function renderMainGrid() {
@@ -646,8 +646,8 @@ function renderMainGrid() {
 
 function render() {
   $('current-mode').textContent = isShift() ? '輪班人員模式' : '公務人員模式';
-  $('calendar-legend').textContent = isShift() ? '紅底為輪休日，綠色標記為請假。點日期可登記請假或套用自訂標記。' :
-    '紅底為政府機關放假日，綠色標記為請假，橘色標記為加班。';
+  $('calendar-legend').textContent = isShift() ? '紅底為輪休日。點日期可登記假別或套用自訂標記。' :
+    '紅底為政府機關放假日。點日期可登記假別。';
   for (const id of ids) {
     balances[id].textContent = balanceText(id);
     const card = balances[id].closest('.card');
@@ -682,6 +682,7 @@ $('usage-form').onsubmit = event => {
       const balance = clean(next[id] + earned);
       if (!Number.isFinite(balance)) return '增加量超出可儲存範圍。';
       next[id] = balance;
+      next.fieldColors[id] = $('credit-color').value;
       for (const date of dates) next.history.push({field:id, date, amount, kind:'credit'});
     }, 'usage-error')) return;
     finishRegistration(id, dates, `增加 ${earned} ${fields[id].unit}`);
@@ -943,14 +944,19 @@ function shiftTimeLabel(preset) {
 function colorShiftMarker(element, color) {
   element.style.setProperty('--preset-color', color);
 }
-function renderShiftButtons(fieldId) {
+$('save-credit-color').onclick = () => {
+  if (!creditField) return;
+  if (!save(next => { next.fieldColors[creditField] = $('credit-color').value; }, 'usage-error')) return;
+  render();
+  renderUsage();
+};
+
+function renderUsageButtons(fieldId) {
   const leave = $('shift-leave-buttons');
-  const presets = $('shift-presets');
   leave.replaceChildren();
-  presets.replaceChildren();
-  leave.hidden = !isShift();
-  if (!isShift()) return;
-  for (const id of shiftIds) {
+  leave.hidden = Boolean(creditField);
+  if (creditField) return;
+  for (const id of activeIds()) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = fields[id].name;
@@ -965,33 +971,54 @@ function renderShiftButtons(fieldId) {
     };
     leave.append(button);
   }
+  $('open-preset-delete').hidden = !data.shiftPresets.length;
+  if (!isShift()) return;
   for (const preset of data.shiftPresets) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'shift-preset';
     button.textContent = preset.name;
+    button.disabled = !usageDate;
     colorShiftMarker(button, preset.color);
     button.onclick = () => saveShiftTime(preset);
-    const item = document.createElement('div');
-    item.className = 'preset-item';
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.textContent = '刪除';
-    remove.setAttribute('aria-label', `刪除自訂按鈕 ${preset.name}`);
-    remove.onclick = () => {
-      if (!window.confirm(`刪除自訂按鈕「${preset.name}」？已套用的日期標記會保留。`)) return;
-      if (!save(next => {
-        next.shiftPresets = next.shiftPresets.filter(current =>
-          current.name !== preset.name || current.color !== preset.color);
-      }, 'preset-delete-error')) return;
-      renderUsage();
-      $('open-custom-time').focus();
-    };
-    item.append(button);
-    item.append(remove);
-    presets.append(item);
+    leave.append(button);
   }
 }
+
+$('open-preset-delete').onclick = () => {
+  const form = $('preset-delete-form');
+  form.hidden = !form.hidden;
+  $('time-form').hidden = true;
+  $('preset-delete-error').textContent = '';
+  if (form.hidden) return;
+  const options = $('preset-options');
+  options.replaceChildren();
+  for (const preset of data.shiftPresets) {
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = preset.name;
+    label.append(checkbox);
+    label.append(document.createTextNode(preset.name));
+    options.append(label);
+  }
+};
+$('preset-delete-form').onsubmit = event => {
+  event.preventDefault();
+  const names = new Set(Array.from($('preset-options').querySelectorAll('input:checked'), input => input.value));
+  if (!names.size) {
+    $('preset-delete-error').textContent = '請勾選要刪除的按鈕。';
+    return;
+  }
+  if (!window.confirm(`確認刪除 ${names.size} 個自訂按鈕？已套用的日期標記會保留。`)) return;
+  if (!save(next => {
+    next.shiftPresets = next.shiftPresets.filter(preset => !names.has(preset.name));
+  }, 'preset-delete-error')) return;
+  $('preset-delete-form').hidden = true;
+  renderUsage();
+  $('open-custom-time').focus();
+};
+
 function saveShiftTime(preset) {
   if (!isShift() || !usageDate) return;
   const date = usageDate;
@@ -1004,6 +1031,7 @@ function saveShiftTime(preset) {
   renderUsage();
 }
 $('open-custom-time').onclick = () => {
+  $('preset-delete-form').hidden = true;
   $('time-form').hidden = !$('time-form').hidden;
   if (!$('time-form').hidden) {
     $('preset-error').textContent = '';
@@ -1047,8 +1075,6 @@ function openMode() {
 }
 function applyMode() {
   const available = activeIds();
-  $('field').replaceChildren();
-  for (const id of available) $('field').add(new Option(fields[id].name, id));
   for (const card of $('cards').children) {
     const id = card.dataset.field;
     card.hidden = !available.includes(id);
