@@ -15,6 +15,7 @@ dialog::backdrop{background:#27143580}
 .grid button.holiday{background:#ffd7dc;color:#872338}
 .grid button[aria-pressed=true]{box-shadow:inset 0 0 0 3px #65418b}
 .grid button[aria-pressed=true]:not(.holiday):not(.has-leave){background:#65418b;color:white}
+.entries .cancel-leave{margin-left:8px;background:#ffe5eb;color:#872338}
 .grid .credit-mark{color:#794509;background:#ffe9c7;border-radius:8px}
 .grid .leave-mark{color:#175848;background:#d9f1e8;border-radius:8px}
 .grid small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -48,7 +49,7 @@ dialog::backdrop{background:#27143580}
   <div class="choices row"><button id="today" type="button">回到今天</button><button id="clear" type="button" hidden>顯示全部假別</button></div>
   <p id="filter" class="muted"></p>
   <div id="grid" class="grid"></div>
-  <p class="muted">點日期登記。紅底為國定假日及調整放假，綠色標記為請假，橘色標記為加班。</p>
+  <p class="muted">點日期登記。紅底為政府機關放假日（含週休），綠色標記為請假，橘色標記為加班。</p>
   <p id="holiday-status" class="muted" role="status"></p>
   <section aria-labelledby="history-title">
     <h2 id="history-title">本月紀錄</h2>
@@ -67,6 +68,7 @@ dialog::backdrop{background:#27143580}
   <p id="usage-holiday-status" class="muted" role="status"></p>
   <h2 id="day-title"></h2>
   <ul id="day-history" class="entries"></ul>
+  <p id="cancel-error" class="error" role="alert"></p>
   <form id="usage-form">
     <div id="usage-field"><label for="field">使用假別</label><select id="field"></select></div>
     <div id="usage-quantities" class="quantities">
@@ -188,6 +190,7 @@ function openBalance(id) {
 
 function openUsage(id, date = '', credit = false) {
   creditField = credit ? id : '';
+  $('cancel-error').textContent = '';
   $('usage-title').textContent = credit ? `${fields[id].name}加班日` : '登記使用';
   $('usage-field').hidden = credit;
   $('usage-quantities').hidden = credit;
@@ -271,6 +274,7 @@ function renderUsage() {
   historyList($('day-history'), data.history.filter(entry => entry.date === usageDate), false);
   renderGrid('usage-grid', 'usage-month', 'usage-holiday-status', usageMonth, usageDate, date => {
     usageDate = date;
+    $('cancel-error').textContent = '';
     $('usage-error').textContent = '';
     renderUsage();
     $('usage-grid').querySelector('[aria-pressed="true"]')?.focus();
@@ -279,6 +283,7 @@ function renderUsage() {
 function moveUsageMonth(offset) {
   usageMonth = shiftMonth(usageMonth, offset);
   usageDate = '';
+  $('cancel-error').textContent = '';
   $('usage-error').textContent = '';
   renderUsage();
 }
@@ -304,9 +309,48 @@ function historyList(element, entries, showDate) {
       item.append(button);
     } else {
       item.textContent = summary;
+      if (!isCredit(entry)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'cancel-leave';
+        button.textContent = '取消請假';
+        button.setAttribute('aria-label', `取消 ${entry.date} 的${summary}`);
+        button.onclick = () => cancelLeave(entry);
+        item.append(button);
+      }
     }
     element.append(item);
   }
+}
+
+function cancelLeave(entry) {
+  const index = data.history.indexOf(entry);
+  const snapshot = JSON.stringify(data.history);
+  const field = fields[entry.field];
+  const amount = field.unit === '天' ? describeHours(clean(entry.amount * hoursPerDay)) :
+    `${entry.amount} ${field.unit}`;
+  if (index < 0 || !window.confirm(`取消 ${entry.date} 的${field.name}，並退回 ${amount}？`)) return;
+  if (!save(next => {
+    if (JSON.stringify(next.history) !== snapshot) {
+      return '紀錄已在其他頁面更新，請重新整理後再取消。';
+    }
+    if (entry.field === 'annual') {
+      const total = clean((next.annual + entry.amount) * hoursPerDay + next.annualHours);
+      if (!Number.isFinite(total)) return '退回量超出可儲存範圍。';
+      next.annual = Math.floor(total / hoursPerDay);
+      next.annualHours = clean(total - next.annual * hoursPerDay);
+    } else {
+      const balance = clean(next[entry.field] + entry.amount);
+      if (!Number.isFinite(balance)) return '退回量超出可儲存範圍。';
+      next[entry.field] = balance;
+    }
+    next.history.splice(index, 1);
+  }, 'cancel-error')) return;
+  $('day-title').tabIndex = -1;
+  render();
+  renderUsage();
+  $('day-title').focus();
+  $('status').textContent = `已取消 ${entry.date} 的${field.name}，退回 ${amount}。`;
 }
 
 const holidayYears = new Map();
@@ -318,7 +362,7 @@ function cacheForYear(year) {
 function holidaysFor(year) {
   if (holidayYears.has(year)) return holidayYears.get(year);
   const cached = cacheForYear(year);
-  const state = {dates: cached?.dates || {}, status: '正在更新國定假日…'};
+  const state = {dates: cached?.dates || {}, complete: cached?.complete === true, status: '正在更新政府辦公日曆…'};
   holidayYears.set(year, state);
   const url = `https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar@master/data/${year}.json`;
   fetch(url, {cache:'no-cache', signal:AbortSignal.timeout(8000)})
@@ -327,15 +371,29 @@ function holidaysFor(year) {
       return response.json();
     })
     .then(rows => {
-      if (!Array.isArray(rows) || rows.length < 365) throw new Error('Invalid calendar');
-      state.dates = Object.fromEntries(rows
-        .filter(row => row.isHoliday === true && row.description?.trim() && /^\d{8}$/.test(row.date))
-        .map(row => [`${row.date.slice(0,4)}-${row.date.slice(4,6)}-${row.date.slice(6)}`, row.description.trim()]));
+      const daysInYear = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86400000;
+      const calendar = new Map();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row && typeof row.isHoliday === 'boolean' &&
+              /^\d{8}$/.test(row.date) && row.date.slice(0,4) === String(year)) {
+            calendar.set(row.date, row);
+          }
+        }
+      }
+      if (calendar.size !== daysInYear) throw new Error('Invalid calendar');
+      state.dates = Object.fromEntries([...calendar.values()].filter(row => row.isHoliday)
+        .map(row => [`${row.date.slice(0,4)}-${row.date.slice(4,6)}-${row.date.slice(6)}`,
+          row.description?.trim() || (row.week === '六' || row.week === '日' ? '週休' : '放假')]));
+      state.complete = true;
       state.status = '';
-      try { localStorage.setItem(holidayCacheKey + year, JSON.stringify({dates:state.dates})); }
+      try { localStorage.setItem(holidayCacheKey + year, JSON.stringify({dates:state.dates, complete:true})); }
       catch { /* The calendar remains available in this session. */ }
     })
-    .catch(() => { state.status = cached ? '國定假日顯示上次下載的資料。' : `暫時無法取得 ${year} 年國定假日資料。`; })
+    .catch(() => {
+      state.status = state.complete ? '顯示上次下載的政府辦公日曆。' :
+        `暫時無法取得 ${year} 年政府辦公日曆，週末先按一般週休顯示。`;
+    })
     .finally(() => {
       if (month.getFullYear() === year) renderMainGrid();
       if ($('usage-dialog').open && usageMonth.getFullYear() === year) renderUsage();
@@ -366,7 +424,9 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick) {
     const records = data.history.filter(entry => entry.date === date);
     const credits = records.filter(isCredit).length;
     const count = records.length - credits;
-    const holiday = holidays.dates[date];
+    const weekday = (view.getDay() + day - 1) % 7;
+    const weekend = weekday === 0 || weekday === 6;
+    const holiday = holidays.dates[date] || (!holidays.complete && weekend ? '週休' : '');
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.date = date;
