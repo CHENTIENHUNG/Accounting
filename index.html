@@ -172,7 +172,7 @@ details > summary{cursor:pointer;font-weight:700;padding:6px 0}
     </div>
     <p id="usage-note" class="muted"></p>
     <p id="usage-error" class="error" role="alert"></p>
-    <button id="usage-submit" type="submit">儲存使用紀錄</button>
+    <button id="usage-submit" type="submit">紀錄</button>
   </form>
 </dialog>
 <dialog id="export-dialog" aria-labelledby="export-title">
@@ -424,7 +424,7 @@ function openUsage(id, date = '', credit = false) {
   input.step = id === 'saturday' ? '1' : 'any';
   input.value = credit ? '1' : '';
   $('credit-label').textContent = credit ? `增加${id === 'saturday' ? '次數（次）' : '時數（小時）'}` : '';
-  $('usage-submit').textContent = credit ? '儲存加班紀錄' : '儲存使用紀錄';
+  $('usage-submit').textContent = credit ? '儲存' : '儲存';
   usageMonth = new Date(month);
   usageDate = date;
   usageDates.clear();
