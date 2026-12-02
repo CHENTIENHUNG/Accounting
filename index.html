@@ -5,26 +5,38 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>休假小本本</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(150deg,#ffe9ef,#f5efff 55%,#edf7ff);min-height:100vh;color:#39264a;font:16px/1.5 system-ui,sans-serif}main{max-width:600px;margin:auto;padding:24px 14px 40px}header{text-align:center;margin-bottom:20px}h1,h2,p{margin:0}h1{font-size:30px}h2{font-size:21px}.bear{font-size:44px}.card,.panel{background:#fff;border-radius:22px;padding:13px;margin:10px 0;box-shadow:0 5px 18px #58367e14}.card,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}.card-main{flex:1;text-align:left;background:transparent}.icon{margin-right:7px}.number{font-size:25px;margin-left:8px}button,input,select{font:inherit}button{border:0;min-height:44px;padding:7px 12px;border-radius:12px;background:#eee5fa;color:#523472;font-weight:700;cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8459ac;outline-offset:2px}button[aria-pressed=true],button[type=submit]{background:#65418b;color:white}label{display:block;margin-top:10px}input,select{display:block;width:100%;min-height:44px;padding:8px;border:1px solid #bca9cc;border-radius:10px;background:white;color:inherit}form button,.choices{margin-top:10px}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;margin:10px 0}.grid button{padding:3px;min-height:52px;background:#f7f2fb;line-height:1.2}.grid button[aria-pressed=true]{background:#65418b;color:white}.grid button[aria-current=date]{outline:2px solid #aa4f85;outline-offset:-2px}.grid small{display:block;font-size:12px}.muted{color:#654e75}.entries{padding-left:22px}.entries button{background:transparent;padding:3px 7px;text-align:left}#status{padding:0 4px;color:#624178}#status:empty{display:none}.error{color:#a02547;margin-top:7px}[hidden]{display:none!important}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(150deg,#ffe9ef,#f5efff 55%,#edf7ff);min-height:100vh;color:#39264a;font:16px/1.5 system-ui,sans-serif}main{max-width:600px;margin:auto;padding:24px 14px 40px}header{text-align:center;margin-bottom:20px}h1,h2,p{margin:0}h1{font-size:30px}h2{font-size:21px}.bear{font-size:44px}.card,.panel{background:#fff;border-radius:22px;padding:13px;margin:10px 0;box-shadow:0 5px 18px #58367e14}.card,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}.card-main{flex:1;text-align:left;background:transparent}.icon{margin-right:7px}.number{font-size:25px;margin-left:8px}button,input,select{font:inherit}button{border:0;min-height:44px;padding:7px 12px;border-radius:12px;background:#eee5fa;color:#523472;font-weight:700;cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8459ac;outline-offset:2px}button[aria-pressed=true],button[type=submit]{background:#65418b;color:white}label{display:block;margin-top:10px}input,select{display:block;width:100%;min-height:44px;padding:8px;border:1px solid #bca9cc;border-radius:10px;background:white;color:inherit}form button,.choices{margin-top:10px}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;margin:10px 0}.grid button{padding:3px;min-height:52px;background:#f7f2fb;line-height:1.2}.grid button[aria-current=date]{outline:2px solid #aa4f85;outline-offset:-2px}.grid small{display:block;font-size:12px}.muted{color:#654e75}.entries{padding-left:22px}.entries button{background:transparent;padding:3px 7px;text-align:left}#status{padding:0 4px;color:#624178}#status:empty{display:none}.error{color:#a02547;margin-top:7px}[hidden]{display:none!important}
+.card{flex-wrap:wrap}
+.card-main{flex-basis:100%}
+.card-actions{display:flex;gap:8px;width:100%;justify-content:flex-end}
+dialog{width:min(460px,calc(100% - 24px));max-height:90vh;max-height:90dvh;border:0;border-radius:22px;padding:16px;color:inherit}
+dialog::backdrop{background:#27143580}
+.grid button.has-leave{background:#d9f1e8;color:#175848}
+.grid button.holiday{background:#ffd7dc;color:#872338}
+.grid button[aria-pressed=true]{box-shadow:inset 0 0 0 3px #65418b}
+.grid button[aria-pressed=true]:not(.holiday):not(.has-leave){background:#65418b;color:white}
+.grid .leave-mark{color:#175848;background:#d9f1e8;border-radius:8px}
+.grid small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quantities{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style>
 </head>
 <body>
 <main>
 <header><div class="bear" aria-hidden="true">🐻</div><h1>休假小本本</h1></header>
 <div id="cards"></div>
-<section id="editor" class="panel" hidden>
-  <div class="row"><h2 id="edit-title"></h2><button id="close" type="button">收起</button></div>
-  <div class="choices">
-    <button id="balance-mode" type="button" aria-pressed="false">修改餘額</button>
-    <button id="usage-mode" type="button" aria-pressed="false">登記使用</button>
-  </div>
-  <form id="balance-form" hidden>
+<dialog id="balance-dialog" aria-labelledby="edit-title">
+  <div class="row"><h2 id="edit-title"></h2><button id="close-balance" type="button">關閉</button></div>
+  <form id="balance-form">
     <label for="balance" id="balance-label"></label>
     <input id="balance" type="number" inputmode="decimal" min="0" required>
+    <div id="balance-hours-row" hidden>
+      <label for="balance-hours">剩餘小時</label>
+      <input id="balance-hours" type="number" inputmode="decimal" min="0" step="any" required>
+    </div>
     <p id="balance-error" class="error" role="alert"></p>
     <button type="submit">儲存餘額</button>
   </form>
-</section>
+</dialog>
 <p id="status" role="status"></p>
 <section id="calendar" class="panel" aria-labelledby="month">
   <div class="row">
@@ -35,25 +47,37 @@
   <div class="choices row"><button id="today" type="button">回到今天</button><button id="clear" type="button" hidden>顯示全部假別</button></div>
   <p id="filter" class="muted"></p>
   <div id="grid" class="grid"></div>
-  <p id="pick" class="muted">點月曆日期登記使用。</p>
-  <section id="day-panel" hidden>
-    <h2 id="day-title"></h2>
-    <ul id="day-history" class="entries"></ul>
-    <form id="usage-form">
-      <label for="field">使用假別</label>
-      <select id="field"></select>
-      <div id="quantity"><label for="amount" id="amount-label"></label><input id="amount" type="number" inputmode="decimal" min="0" step="any" required></div>
-      <p id="usage-note" class="muted"></p>
-      <p id="usage-error" class="error" role="alert"></p>
-      <button type="submit">儲存使用紀錄</button>
-    </form>
-  </section>
+  <p class="muted">點日期登記。紅底為國定假日及調整放假，綠色為有請假紀錄。</p>
+  <p id="holiday-status" class="muted" role="status"></p>
   <section aria-labelledby="history-title">
     <h2 id="history-title">本月使用紀錄</h2>
     <p id="empty" class="muted"></p>
     <ul id="month-history" class="entries"></ul>
   </section>
 </section>
+<dialog id="usage-dialog" aria-labelledby="usage-title">
+  <div class="row"><h2 id="usage-title">登記使用</h2><button id="close-usage" type="button">關閉</button></div>
+  <div class="row">
+    <button id="usage-prev" type="button" aria-label="上個月">‹</button>
+    <h2 id="usage-month"></h2>
+    <button id="usage-next" type="button" aria-label="下個月">›</button>
+  </div>
+  <div id="usage-grid" class="grid"></div>
+  <p id="usage-holiday-status" class="muted" role="status"></p>
+  <h2 id="day-title"></h2>
+  <ul id="day-history" class="entries"></ul>
+  <form id="usage-form">
+    <label for="field">使用假別</label>
+    <select id="field"></select>
+    <div class="quantities">
+      <div><label for="days">天數</label><input id="days" type="number" inputmode="numeric" min="0" step="1" required></div>
+      <div><label for="hours">額外小時</label><input id="hours" type="number" inputmode="decimal" min="0" step="any" required></div>
+    </div>
+    <p id="usage-note" class="muted"></p>
+    <p id="usage-error" class="error" role="alert"></p>
+    <button type="submit">儲存使用紀錄</button>
+  </form>
+</dialog>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -62,16 +86,17 @@ const fields = {
   annual: {name:'特休', unit:'天', icon:'🌷'},
   wellness: {name:'身心假', unit:'天', icon:'🌿'},
   saturday: {name:'週六上班', unit:'次', icon:'🌙'},
-  compHours: {name:'補休時數', unit:'小時', icon:'⏰'}
+  compHours: {name:'加班', unit:'小時', icon:'⏰'}
 };
 const ids = Object.keys(fields);
-const emptyData = () => ({annual:0, wellness:0, saturday:0, compHours:0, history:[]});
+const emptyData = () => ({annual:0, annualHours:0, wellness:0, saturday:0, compHours:0, history:[]});
 const nonnegative = value => Number.isFinite(value) && value >= 0;
 function decode(saved) {
   const result = emptyData();
   for (const id of ids) {
     if (nonnegative(saved[id])) result[id] = saved[id];
   }
+  if (nonnegative(saved.annualHours)) result.annualHours = saved.annualHours;
   if (!nonnegative(saved.saturday) && nonnegative(saved.compDays)) {
     result.saturday = saved.compDays * 2;
   }
@@ -99,19 +124,31 @@ month.setDate(1);
 let selected = '';
 let filter = '';
 let editing = '';
+let usageMonth = month;
+let usageDate = '';
+const hoursPerDay = 8;
+const clean = value => Number(value.toPrecision(15));
+function describeHours(total) {
+  const days = Math.floor(total / hoursPerDay);
+  return `${days} 天 ${clean(total - days * hoursPerDay)} 小時`;
+}
+function balanceText(id) {
+  return id === 'annual' ? `${data.annual} 天 ${data.annualHours} 小時` :
+    `${data[id]} ${fields[id].unit}`;
+}
 const balances = {};
 
 for (const id of ids) {
   const field = fields[id];
   const card = document.createElement('div');
   card.className = 'card';
-  card.innerHTML = `<button type="button" class="card-main" aria-pressed="false"><span class="icon" aria-hidden="true">${field.icon}</span>${field.name} <strong class="number"></strong> ${field.unit}</button><button type="button" aria-label="修改${field.name}">修改</button>`;
+  card.innerHTML = `<button type="button" class="card-main" aria-pressed="false"><span class="icon" aria-hidden="true">${field.icon}</span>${field.name} <strong class="number"></strong></button>
+    <div class="card-actions"><button type="button" aria-label="修改${field.name}餘額">修改餘額</button><button type="button" aria-label="登記${field.name}使用">登記使用</button></div>`;
   balances[id] = card.querySelector('.number');
-  const [history, edit] = card.querySelectorAll('button');
+  const [history, edit, register] = card.querySelectorAll('button');
   history.onclick = () => {
     filter = filter === id ? '' : id;
     if (filter) {
-      $('field').value = id;
       const prefix = dateKey(month).slice(0,7);
       const dates = data.history.filter(entry => entry.field === id).map(entry => entry.date).sort();
       if (dates.length && !dates.some(date => date.startsWith(prefix))) {
@@ -122,40 +159,39 @@ for (const id of ids) {
     render();
     $('calendar').scrollIntoView({block:'start'});
   };
-  edit.onclick = () => {
-    editing = id;
-    $('edit-title').textContent = field.name;
-    $('balance-form').hidden = true;
-    $('balance-mode').setAttribute('aria-pressed','false');
-    $('usage-mode').setAttribute('aria-pressed','false');
-    $('editor').hidden = false;
-    $('editor').scrollIntoView({block:'nearest'});
-  };
+  edit.onclick = () => openBalance(id);
+  register.onclick = () => openUsage(id);
   $('cards').append(card);
   $('field').add(new Option(field.name, id));
 }
 
-$('close').onclick = () => { $('editor').hidden = true; };
-$('balance-mode').onclick = () => {
-  const field = fields[editing];
-  $('balance-label').textContent = `剩餘量（${field.unit}）`;
-  $('balance').step = editing === 'saturday' ? '1' : 'any';
-  $('balance').value = data[editing];
+function openBalance(id) {
+  editing = id;
+  $('edit-title').textContent = `修改${fields[id].name}餘額`;
+  $('balance-label').textContent = `剩餘量（${fields[id].unit}）`;
+  $('balance').step = id === 'saturday' ? '1' : 'any';
+  $('balance').value = data[id];
+  $('balance-hours-row').hidden = id !== 'annual';
+  $('balance-hours').disabled = id !== 'annual';
+  $('balance-hours').value = data.annualHours;
   $('balance-error').textContent = '';
-  $('balance-form').hidden = false;
-  $('balance-mode').setAttribute('aria-pressed','true');
-  $('usage-mode').setAttribute('aria-pressed','false');
+  $('balance-dialog').showModal();
   $('balance').focus();
-};
-$('usage-mode').onclick = () => {
-  $('balance-form').hidden = true;
-  $('balance-mode').setAttribute('aria-pressed','false');
-  $('usage-mode').setAttribute('aria-pressed','true');
-  filter = editing;
-  $('field').value = editing;
-  render();
-  $('calendar').scrollIntoView({block:'start'});
-};
+}
+
+function openUsage(id, date = '') {
+  usageMonth = new Date(month);
+  usageDate = date || (dateKey(new Date()).startsWith(dateKey(month).slice(0,7)) ? dateKey(new Date()) : '');
+  $('field').value = id || filter || 'annual';
+  $('days').value = 1;
+  $('hours').value = 0;
+  $('usage-error').textContent = '';
+  renderUsage();
+  $('usage-dialog').showModal();
+}
+
+$('close-balance').onclick = () => $('balance-dialog').close();
+$('close-usage').onclick = () => $('usage-dialog').close();
 
 function save(update, errorId) {
   try {
@@ -176,62 +212,75 @@ $('balance-form').onsubmit = event => {
   event.preventDefault();
   const amount = $('balance').valueAsNumber;
   if (!nonnegative(amount) || (editing === 'saturday' && !Number.isInteger(amount))) return;
-  if (!save(next => { next[editing] = amount; }, 'balance-error')) return;
-  $('editor').hidden = true;
+  const hours = $('balance-hours').valueAsNumber;
+  if (editing === 'annual' && !nonnegative(hours)) {
+    $('balance-error').textContent = '請填入有效的剩餘小時，沒有則填 0。';
+    return;
+  }
+  if (!save(next => {
+    next[editing] = amount;
+    if (editing === 'annual') next.annualHours = hours;
+  }, 'balance-error')) return;
+  $('balance-dialog').close();
   $('status').textContent = `已更新${fields[editing].name}餘額。`;
   render();
 };
 
-function pick(date) {
-  selected = date;
-  if (filter) $('field').value = filter;
-  $('amount').value = '';
-  render();
+function shiftMonth(value, offset) {
+  return new Date(value.getFullYear(), value.getMonth()+offset, 1);
 }
 function moveMonth(offset) {
-  month = new Date(month.getFullYear(), month.getMonth()+offset, 1);
+  month = shiftMonth(month, offset);
   selected = '';
   render();
 }
 $('prev').onclick = () => moveMonth(-1);
 $('next').onclick = () => moveMonth(1);
 $('today').onclick = () => {
-  month = new Date();
-  month.setDate(1);
-  pick(dateKey(new Date()));
-};
-$('clear').onclick = () => { filter = ''; render(); };
-$('field').onchange = () => {
-  $('amount').value = '';
-  if (filter) filter = $('field').value;
+  const today = new Date();
+  month = new Date(today.getFullYear(), today.getMonth(), 1);
+  selected = dateKey(today);
   render();
 };
-
+$('clear').onclick = () => { filter = ''; render(); };
 function renderUsage() {
   const id = $('field').value;
-  const field = fields[id];
-  const fixed = id === 'saturday';
-  $('quantity').hidden = fixed;
-  $('amount').disabled = fixed;
-  $('amount-label').textContent = `使用量（${field.unit}）`;
-  $('usage-note').textContent = fixed
-    ? `剩餘 ${data[id]} 次。登記一天固定扣除 2 次，每次為半天。`
-    : `剩餘 ${data[id]} ${field.unit}。儲存後立即扣除。`;
-  $('usage-error').textContent = '';
+  const note = id === 'saturday' ? '每 4 小時扣 1 次，1 天扣 2 次。' : '1 天以 8 小時計算。';
+  $('usage-note').textContent = `剩餘 ${balanceText(id)}。${note}`;
+  $('day-title').textContent = usageDate ? `${usageDate} 使用紀錄` : '請選擇日期';
+  historyList($('day-history'), data.history.filter(entry => entry.date === usageDate), false);
+  renderGrid('usage-grid', 'usage-month', 'usage-holiday-status', usageMonth, usageDate, date => {
+    usageDate = date;
+    $('usage-error').textContent = '';
+    renderUsage();
+    $('usage-grid').querySelector('[aria-pressed="true"]')?.focus();
+  });
 }
+function moveUsageMonth(offset) {
+  usageMonth = shiftMonth(usageMonth, offset);
+  usageDate = '';
+  $('usage-error').textContent = '';
+  renderUsage();
+}
+$('usage-prev').onclick = () => moveUsageMonth(-1);
+$('usage-next').onclick = () => moveUsageMonth(1);
+$('field').onchange = () => {
+  $('usage-error').textContent = '';
+  renderUsage();
+};
 
 function historyList(element, entries, showDate) {
   element.replaceChildren();
   for (const entry of entries) {
     const field = fields[entry.field];
     const item = document.createElement('li');
-    const summary = `${field.icon} ${field.name} ${entry.amount} ${field.unit}` +
+    const summary = `${field.icon} ${field.name} ${field.unit === '天' ? describeHours(clean(entry.amount * hoursPerDay)) : `${entry.amount} ${field.unit}`}` +
       (entry.date > dateKey(new Date()) ? '（預排）' : '');
     if (showDate) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = `${entry.date}　${summary}`;
-      button.onclick = () => { pick(entry.date); $('day-panel').scrollIntoView({block:'nearest'}); };
+      button.onclick = () => openUsage(entry.field, entry.date);
       item.append(button);
     } else {
       item.textContent = summary;
@@ -240,52 +289,105 @@ function historyList(element, entries, showDate) {
   }
 }
 
-function render() {
-  for (const id of ids) {
-    balances[id].textContent = data[id];
-    balances[id].closest('button').setAttribute('aria-pressed', String(filter === id));
-  }
-  const year = month.getFullYear();
-  const index = month.getMonth();
-  const prefix = dateKey(month).slice(0,7);
+const holidayYears = new Map();
+const holidayCacheKey = 'my-leave-taiwan-holidays-';
+function cacheForYear(year) {
+  try { return JSON.parse(localStorage.getItem(holidayCacheKey + year)); }
+  catch { return null; }
+}
+function holidaysFor(year) {
+  if (holidayYears.has(year)) return holidayYears.get(year);
+  const cached = cacheForYear(year);
+  const state = {dates: cached?.dates || {}, status: '正在更新國定假日…'};
+  holidayYears.set(year, state);
+  const url = `https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar@master/data/${year}.json`;
+  fetch(url, {cache:'no-cache', signal:AbortSignal.timeout(8000)})
+    .then(response => {
+      if (!response.ok) throw new Error('Calendar unavailable');
+      return response.json();
+    })
+    .then(rows => {
+      if (!Array.isArray(rows) || rows.length < 365) throw new Error('Invalid calendar');
+      state.dates = Object.fromEntries(rows
+        .filter(row => row.isHoliday === true && row.description?.trim() && /^\d{8}$/.test(row.date))
+        .map(row => [`${row.date.slice(0,4)}-${row.date.slice(4,6)}-${row.date.slice(6)}`, row.description.trim()]));
+      state.status = '';
+      try { localStorage.setItem(holidayCacheKey + year, JSON.stringify({dates:state.dates})); }
+      catch { /* The calendar remains available in this session. */ }
+    })
+    .catch(() => { state.status = cached ? '國定假日顯示上次下載的資料。' : `暫時無法取得 ${year} 年國定假日資料。`; })
+    .finally(() => {
+      if (month.getFullYear() === year) renderMainGrid();
+      if ($('usage-dialog').open && usageMonth.getFullYear() === year) renderUsage();
+    });
+  return state;
+}
+
+function renderGrid(gridId, titleId, statusId, view, activeDate, onPick) {
+  const year = view.getFullYear();
+  const index = view.getMonth();
+  const prefix = dateKey(view).slice(0,7);
   const today = dateKey(new Date());
-  $('month').textContent = `${year} 年 ${index+1} 月`;
-  $('filter').textContent = filter ? `假別篩選：${fields[filter].name}` : '';
-  $('clear').hidden = !filter;
-  const entries = data.history
-    .filter(entry => entry.date.startsWith(prefix) && (!filter || entry.field === filter))
-    .sort((a,b) => b.date.localeCompare(a.date));
-  const grid = $('grid');
+  const holidays = holidaysFor(year);
+  $(titleId).textContent = `${year} 年 ${index+1} 月`;
+  $(statusId).textContent = holidays.status;
+  const grid = $(gridId);
+  const focusedDate = grid.contains(document.activeElement) ? document.activeElement.dataset.date : '';
   grid.replaceChildren();
   for (const day of '日一二三四五六') {
     const label = document.createElement('span');
     label.textContent = day;
     grid.append(label);
   }
-  for (let blank = 0; blank < month.getDay(); blank++) grid.append(document.createElement('span'));
+  for (let blank = 0; blank < view.getDay(); blank++) grid.append(document.createElement('span'));
   const last = new Date(year,index+1,0).getDate();
   for (let day = 1; day <= last; day++) {
     const date = `${prefix}-${pad(day)}`;
-    const count = entries.filter(entry => entry.date === date).length;
+    const count = data.history.filter(entry => entry.date === date).length;
+    const holiday = holidays.dates[date];
     const button = document.createElement('button');
     button.type = 'button';
+    button.dataset.date = date;
     button.textContent = day;
-    button.setAttribute('aria-label', `${date}${count ? `，${count} 筆紀錄` : ''}`);
-    button.setAttribute('aria-pressed', String(date === selected));
+    button.classList.toggle('holiday', Boolean(holiday));
+    button.classList.toggle('has-leave', count > 0);
+    button.setAttribute('aria-label', [date, holiday, count ? `${count} 筆請假` : ''].filter(Boolean).join('，'));
+    button.setAttribute('aria-pressed', String(date === activeDate));
     if (date === today) button.setAttribute('aria-current','date');
-    if (date === today || count) {
+    if (holiday) {
+      button.title = holiday;
+      const label = document.createElement('small');
+      label.textContent = holiday;
+      button.append(label);
+    }
+    if (count || date === today) {
       const mark = document.createElement('small');
-      mark.textContent = [date === today ? '今' : '', count ? `•${count}` : ''].filter(Boolean).join(' ');
+      mark.classList.toggle('leave-mark', count > 0);
+      mark.textContent = [date === today ? '今' : '', count ? `請${count}` : ''].filter(Boolean).join(' ');
       button.append(mark);
     }
-    button.onclick = () => pick(date);
+    button.onclick = () => onPick(date);
     grid.append(button);
+    if (date === focusedDate) button.focus();
   }
-  $('pick').hidden = Boolean(selected);
-  $('day-panel').hidden = !selected;
-  $('day-title').textContent = selected ? `${selected} 使用紀錄` : '';
-  historyList($('day-history'), entries.filter(entry => entry.date === selected), false);
-  renderUsage();
+}
+
+function renderMainGrid() {
+  renderGrid('grid', 'month', 'holiday-status', month, selected, date => openUsage('', date));
+}
+
+function render() {
+  for (const id of ids) {
+    balances[id].textContent = balanceText(id);
+    balances[id].closest('button').setAttribute('aria-pressed', String(filter === id));
+  }
+  $('filter').textContent = filter ? `紀錄篩選：${fields[filter].name}` : '';
+  $('clear').hidden = !filter;
+  const prefix = dateKey(month).slice(0,7);
+  const entries = data.history
+    .filter(entry => entry.date.startsWith(prefix) && (!filter || entry.field === filter))
+    .sort((a,b) => b.date.localeCompare(a.date));
+  renderMainGrid();
   $('empty').textContent = entries.length ? '' : '本月沒有符合的使用紀錄。';
   historyList($('month-history'), entries, true);
 }
@@ -293,27 +395,45 @@ function render() {
 $('usage-form').onsubmit = event => {
   event.preventDefault();
   const id = $('field').value;
-  const amount = id === 'saturday' ? 2 : $('amount').valueAsNumber;
-  if (!selected || !Number.isFinite(amount) || amount <= 0) {
+  const days = $('days').valueAsNumber;
+  const hours = $('hours').valueAsNumber;
+  const total = clean(days * hoursPerDay + hours);
+  if (!usageDate || !nonnegative(days) || !Number.isInteger(days) || !nonnegative(hours) || !nonnegative(total) || !total) {
     $('usage-error').textContent = '請選擇日期，並填入大於 0 的使用量。';
     return;
   }
+  if (id === 'saturday' && total % 4 !== 0) {
+    $('usage-error').textContent = '週六上班以半天為單位，請填入 4 小時的倍數。';
+    return;
+  }
+  const amount = clean(total / ({天:8, 次:4, 小時:1}[fields[id].unit]));
   if (!save(next => {
-    if (id === 'saturday' && next.history.some(entry => entry.field === id && entry.date === selected)) {
-      return '這天已有週六上班的使用紀錄。';
+    if (id === 'annual') {
+      const available = clean(next.annual * hoursPerDay + next.annualHours);
+      if (available < total) return `特休餘額不足，目前剩 ${describeHours(available)}。`;
+      const remaining = clean(available - total);
+      next.annual = Math.floor(remaining / hoursPerDay);
+      next.annualHours = clean(remaining - next.annual * hoursPerDay);
+    } else {
+      if (id === 'saturday' && next.history.some(entry => entry.field === id && entry.date === usageDate)) {
+        return '這天已有週六上班的使用紀錄。';
+      }
+      if (next[id] < amount) return `餘額不足，目前剩 ${next[id]} ${fields[id].unit}。`;
+      next[id] = clean(next[id] - amount);
     }
-    if (next[id] < amount) return `餘額不足，目前剩 ${next[id]} ${fields[id].unit}。`;
-    next[id] = Number((next[id] - amount).toPrecision(15));
-    next.history.push({field:id, date:selected, amount});
+    next.history.push({field:id, date:usageDate, amount});
   }, 'usage-error')) return;
-  $('amount').value = '';
+  selected = usageDate;
+  month = new Date(usageMonth);
+  if (filter && filter !== id) filter = '';
+  $('usage-dialog').close();
   render();
-  $('status').textContent = `已登記 ${selected} 的${fields[id].name}，扣除 ${amount} ${fields[id].unit}。`;
+  $('status').textContent = `已登記 ${selected} 的${fields[id].name}，扣除 ${fields[id].unit === '天' ? describeHours(total) : `${amount} ${fields[id].unit}`}。`;
 };
 
 window.addEventListener('storage', event => {
   if (event.key !== storageKey && event.key !== null) return;
-  try { data = read(); render(); }
+  try { data = read(); render(); if ($('usage-dialog').open) renderUsage(); }
   catch { $('status').textContent = '無法讀取更新後的資料。'; }
 });
 render();
