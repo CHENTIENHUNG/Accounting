@@ -669,9 +669,7 @@ function renderGrid(gridId, titleId, statusId, view, activeDate, onPick, entries
     }
     const customFill = presetFill(time);
     if (customFill) {
-      const existingFill = background || (holiday ? '#ffd7dc' : '');
-      const customLayer = time.layout === 'single' ? `linear-gradient(${customFill}, ${customFill})` : customFill;
-      background = existingFill ? `${customLayer} top / 100% 72% no-repeat, ${existingFill}` : customFill;
+      background = customFill;
       button.classList.toggle('has-preset-color', true);
       const number = document.createElement('span');
       number.className = 'date-number';
